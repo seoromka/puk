@@ -1,0 +1,41 @@
+backlog_pull_interval: 5
+concurrency: 1
+stages:
+  To Do:
+    human: true
+  Into Work:
+    human: false
+    agent: codex
+    model: gpt-6.2-sol
+    effort: low
+    prompt: |
+      Возьми задачу {{task.id}} в Backlog.md и переведи ее в статус "In Progress"
+  In Progress:
+    human: false
+    agent: codex
+    model: gpt-6.3-astra
+    effort: high
+    prompt: |
+      Используй $implement для выполнения задачи {{task.id}}.
+      Изучи Implementation Notes в Backlog.md. Код ревью не делай.
+      После выполнения переведи задачу в Review.
+      Не делай коммитов.
+  Review:
+    human: false
+    agent: codex
+    model: gpt-6.3-astra
+    effort: high
+    prompt: |
+      Прочитай Implementation Notes и историю статусов задачи {{task.id}} в Backlog.md.
+      Если это первое ревью, проведи полное $code-review задачи.
+      Если задачу уже возвращали из Review на доработку, не запускай полное ревью заново.
+      Проверь только замечания, из-за которых задачу вернули в последний раз,
+      и регрессии, вызванные исправлениями после этого возврата.
+      Для каждой регрессии укажи, какое исправление сломало ранее работавшее поведение.
+      Запиши результат проверки в Implementation Notes.
+      Если в рамках этой проверки есть критические замечания, переведи задачу в In Progress,
+      иначе переведи её в Human Review и сделай коммит.
+  Human Review:
+    human: true
+  Done:
+    human: true

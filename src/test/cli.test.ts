@@ -1,0 +1,186 @@
+import { expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { parse } from "yaml";
+import { bin, run, testProjects } from "./project";
+
+const { temp, board } = testProjects();
+
+test("installed puk shows help outside a project without Bun on PATH", () => {
+	const help = run(temp, ["puk", "--help"], bin);
+	expect(help.code, help.err).toBe(0);
+	expect(help.out).toContain("Usage: puk");
+	expect(help.out).toContain("init");
+});
+
+function pukInit(cwd: string) {
+	return run(cwd, ["puk", "init"], [bin, cwd, process.env.PATH].join(":"));
+}
+
+test("init creates a manual stage for each board status without invoking Orca", () => {
+	const cwd = board();
+	writeFileSync(join(cwd, "orca"), "#!/bin/sh\ntouch orca-called\nexit 1\n", {
+		mode: 0o755,
+	});
+	const result = pukInit(cwd);
+	expect(result.code, result.err).toBe(0);
+	expect(existsSync(join(cwd, "orca-called"))).toBe(false);
+	const config = readFileSync(join(cwd, ".puk/puk.yml"), "utf8");
+	expect(parse(config)).toEqual({
+		backlog_pull_interval: 5,
+		concurrency: 1,
+		stages: {
+			"To Do": { human: true },
+			"In Progress": { human: true },
+			Done: { human: true },
+		},
+	});
+});
+
+test("Git ignores only local state and can track config and prompts", () => {
+	const cwd = board();
+	expect(run(cwd, ["git", "init", "-q"]).code).toBe(0);
+	const init = pukInit(cwd);
+	expect(init.code, init.err).toBe(0);
+	writeFileSync(join(cwd, ".puk/prompts/coding.md"), "Изучи {{task.id}}");
+	writeFileSync(join(cwd, ".puk/state/TASK-123.json"), "{}");
+	const ignored = run(cwd, [
+		"git",
+		"check-ignore",
+		".puk/puk.yml",
+		".puk/.gitignore",
+		".puk/prompts/coding.md",
+		".puk/state/TASK-123.json",
+	]);
+	expect(ignored.out.trim()).toBe(".puk/state/TASK-123.json");
+	expect(readFileSync(join(cwd, ".puk/.gitignore"), "utf8").trim()).toBe(
+		"/state/",
+	);
+});
+
+const example = `backlog_pull_interval: 5
+concurrency: 1
+
+stages:
+  To Do:
+    human: true
+
+  Coding:
+    agent: codex
+    model: gpt-5.5
+    effort: high
+    concurrency: 1
+    max_runs: 5
+    prompt_file: prompts/coding.md
+
+  Code Review:
+    agent: codex
+    concurrency: 2
+    prompt_file: prompts/review.md
+
+  Human Review:
+    human: true
+
+  Commit:
+    agent: codex
+    prompt: |
+      Изучи задачу {{task.id}} в Backlog.md.
+      Закоммить изменения по задаче.
+      Переведи задачу в Done.
+`;
+
+function configuredBoard(config: string) {
+	const cwd = board();
+	const result = pukInit(cwd);
+	expect(result.code, result.err).toBe(0);
+	writeFileSync(join(cwd, ".puk/puk.yml"), config);
+	return cwd;
+}
+
+test("repeated init checks doc-2 inline and file prompts without rewriting the project", () => {
+	const cwd = configuredBoard(example);
+	const coding = join(cwd, ".puk/prompts/coding.md");
+	writeFileSync(coding, "Выполни {{task.id}}");
+	writeFileSync(join(cwd, ".puk/prompts/review.md"), "Проверь {{task.id}}");
+	const checked = pukInit(cwd);
+	expect(checked.code, checked.err).toBe(0);
+	expect(checked.out).toContain("Автоматических этапов на доске: 0");
+	expect(readFileSync(join(cwd, ".puk/puk.yml"), "utf8")).toBe(example);
+	expect(readFileSync(coding, "utf8")).toBe("Выполни {{task.id}}");
+});
+
+test("a missing prompt identifies the stage, config and relative file", () => {
+	const cwd = configuredBoard(example);
+	const result = pukInit(cwd);
+	expect(result.code).toBe(1);
+	expect(result.err).toContain(".puk/puk.yml");
+	expect(result.err).toContain("Coding");
+	expect(result.err).toContain(".puk/prompts/coding.md");
+	expect(result.err).not.toContain("$bunfs");
+});
+
+test("invalid settings identify the offending field without replacing the input", () => {
+	const cwd = configuredBoard("stages: {}");
+	for (const [yaml, field] of [
+		["stages: [", ".puk/puk.yml"],
+		["stages: []", "stages"],
+		["concurrency: 0\nstages: {}", "concurrency"],
+		["backlog_pull_interval: -1\nstages: {}", "backlog_pull_interval"],
+		["stages: {Coding: {human: yes}}", "human"],
+		["stages: {Coding: {agent: codex, prompt: ' '}}", "prompt"],
+		[
+			"stages: {Coding: {agent: codex, prompt: text, prompt_file: oops}}",
+			"prompt_file",
+		],
+		[
+			"stages: {Coding: {agent: codex, prompt: text, max_runs: 1.5}}",
+			"max_runs",
+		],
+		["stages: {Coding: {prompt: text}}", "agent"],
+	] as const) {
+		const file = join(cwd, ".puk/puk.yml");
+		writeFileSync(file, yaml);
+		const result = pukInit(cwd);
+		expect(result.code, yaml).toBe(1);
+		expect(result.err).toContain(field);
+		expect(readFileSync(file, "utf8")).toBe(yaml);
+	}
+});
+
+test("init preserves existing ignore rules and adds the state directory once", () => {
+	const cwd = configuredBoard("stages: {}");
+	const file = join(cwd, ".puk/.gitignore");
+	writeFileSync(file, "local.txt");
+	expect(pukInit(cwd).code).toBe(0);
+	expect(pukInit(cwd).code).toBe(0);
+	expect(readFileSync(file, "utf8")).toBe("local.txt\n/state/\n");
+});
+
+test("init follows custom board names and counts only runnable stages on that board", () => {
+	const cwd = mkdtempSync(join(temp, "custom-"));
+	const summary = {
+		scope: {
+			kind: "project",
+			statuses: ["На очереди", "Code Review", "Commit"],
+		},
+	};
+	writeFileSync(
+		join(cwd, "backlog"),
+		`#!/bin/sh\necho '${JSON.stringify(summary)}'\n`,
+		{ mode: 0o755 },
+	);
+	const first = pukInit(cwd);
+	expect(first.code, first.err).toBe(0);
+	const file = join(cwd, ".puk/puk.yml");
+	expect(parse(readFileSync(file, "utf8")).stages).toEqual({
+		"На очереди": { human: true },
+		"Code Review": { human: true },
+		Commit: { human: true },
+	});
+	writeFileSync(file, example);
+	writeFileSync(join(cwd, ".puk/prompts/coding.md"), "Выполни {{task.id}}");
+	writeFileSync(join(cwd, ".puk/prompts/review.md"), "Проверь {{task.id}}");
+	const checked = pukInit(cwd);
+	expect(checked.code, checked.err).toBe(0);
+	expect(checked.out).toContain("Автоматических этапов на доске: 1");
+});

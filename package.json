@@ -1,0 +1,20 @@
+{
+	"name": "puk",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"build": "bun build --compile src/cli.ts --outfile dist/puk",
+		"typecheck": "tsc --noEmit",
+		"check": "biome check src package.json tsconfig.json"
+	},
+	"dependencies": {
+		"commander": "15.1.0",
+		"picocolors": "^1.1.1",
+		"yaml": "^2.9.1"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "2.6.12",
+		"@types/bun": "1.5.0",
+		"typescript": "7.1.2"
+	}
+}
