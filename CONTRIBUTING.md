@@ -43,9 +43,21 @@ shasum -a 256 -c checksums.txt
 
 On Linux you can use `sha256sum -c checksums.txt`. Expect four archives for macOS and glibc Linux on arm64 and x64. Each contains an executable named `puk`. Test each archive on its matching system with `puk --version` and `puk --help`. Building archives is safe to do locally and publishes nothing.
 
+## Continuous integration
+
+On each push to `main`, [CI](.github/workflows/ci.yml) runs type checking, Biome and the test suite, builds all four archives once and packs the five npm packages. Each macOS and Linux runner tests the same `distribution` artifact. To repeat the checks locally after `bun run build:release`, use Node.js 24 and npm at the repository root.
+
+```sh
+bun run pack:npm
+sh scripts/test-release.sh "$(node -p 'process.platform + "-" + process.arch')" "$(node -p 'require("./package.json").version')"
+node scripts/test-npm.mjs
+```
+
+The installation test uses a temporary npm prefix and a local registry. CI publishes no packages, tags or releases.
+
 ## Release procedure for maintainers
 
-The first public release is **v0.1.0**. The steps below describe the release process once the packaging and GitHub Actions workflows are in place. A push to `main` should only check code, build binaries and test local package installation on all four targets.
+The first public release is **v0.1.0**. The tag workflow should call `.github/workflows/ci.yml` and require that job to succeed before publishing the tested files from `distribution`.
 
 1. For the first release, confirm name availability, publishing rights and maintainer approval before publishing packages or pushing the tag. Use the verified artifacts for initial publication. Configure [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/) for the release workflow in `seoromka/puk` on all five packages. Keep long-lived npm tokens out of CI.
 2. Use SemVer. Before 1.0, bump patch for fixes and minor for features. The root `package.json` version drives the CLI and all packages. For subsequent releases, run `make release VERSION=0.2.0` with the intended version from a clean checkout. **This command publishes changes.** It runs checks, updates the version, commits, tags and pushes the commit and tag.
