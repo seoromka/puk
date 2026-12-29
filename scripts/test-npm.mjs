@@ -31,6 +31,7 @@ function inspectAndSetLatest(name, entry, version) {
 	const pkg = JSON.parse(tar("-xOzf", file, "package/package.json"));
 	assert.equal(pkg.name, name);
 	assert.equal(pkg.version, version);
+	assert.equal(pkg.repository.url, "git+https://github.com/seoromka/puk.git");
 	packages.set(name, { file, pkg });
 	return pkg;
 }

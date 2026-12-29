@@ -7,3 +7,7 @@ install:
 	$(BUN) run build
 	mkdir -p "$(BINDIR)"
 	install -m 755 dist/puk "$(BINDIR)/puk"
+
+.PHONY: release
+release:
+	node scripts/release.mjs $(BUN)

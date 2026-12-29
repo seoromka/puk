@@ -23,7 +23,10 @@ function pack(name, metadata, prepare) {
 			name,
 			version,
 			license: "MIT",
-			repository: "github:seoromka/puk",
+			repository: {
+				type: "git",
+				url: "git+https://github.com/seoromka/puk.git",
+			},
 			files: ["bin"],
 			...metadata,
 		};

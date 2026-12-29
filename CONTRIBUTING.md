@@ -29,7 +29,7 @@ bun test
 git diff --check
 ```
 
-The tests compile the CLI, create temporary boards and simulate the Orca CLI. They need Git and `backlog` on `PATH`. No live Orca session is required. When changing CLI output, check both `LC_ALL=en_US.UTF-8` and `LC_ALL=ru_RU.UTF-8`.
+The tests compile the CLI, create temporary boards and simulate the Orca CLI. They need Git, `backlog` and `jq` on `PATH`. No live Orca session is required. When changing CLI output, check both `LC_ALL=en_US.UTF-8` and `LC_ALL=ru_RU.UTF-8`.
 
 For a manual check, follow [Try one task](README.md#try-one-task) in a separate project. Confirm three automatic stages and a single queued task in preview. Stop preview and move the test card back to **To Do** before checking a live connection in Orca. Moving it to **Planning** with the worker running starts a real agent in the current workspace.
 
@@ -57,9 +57,12 @@ The installation test uses a temporary npm prefix and a local registry. CI publi
 
 ## Release procedure for maintainers
 
-The first public release is **v0.1.0**. The tag workflow should call `.github/workflows/ci.yml` and require that job to succeed before publishing the tested files from `distribution`.
+The first public release is **v0.1.0**. The version is already in `package.json`. Confirm name availability, publishing rights and maintainer approval before publishing packages or pushing the first tag. Use the verified artifacts for any initial publication. Configure [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/) for GitHub Actions on all five packages with owner `seoromka`, repository `puk` and workflow filename `release.yml`. The workflow uses OIDC without a stored npm token.
 
-1. For the first release, confirm name availability, publishing rights and maintainer approval before publishing packages or pushing the tag. Use the verified artifacts for initial publication. Configure [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/) for the release workflow in `seoromka/puk` on all five packages. Keep long-lived npm tokens out of CI.
-2. Use SemVer. Before 1.0, bump patch for fixes and minor for features. The root `package.json` version drives the CLI and all packages. For subsequent releases, run `make release VERSION=0.2.0` with the intended version from a clean checkout. **This command publishes changes.** It runs checks, updates the version, commits, tags and pushes the commit and tag.
-3. For a `vX.Y.Z` tag, verify that Actions checks the version, types, lint, tests and platform builds before publication. Publish `puk-cli-darwin-arm64`, `puk-cli-darwin-x64`, `puk-cli-linux-arm64` and `puk-cli-linux-x64` first. Publish `puk-cli` last with exact matching optional dependency versions. On a retry, skip versions already published.
-4. Verify the [GitHub release](https://github.com/seoromka/puk/releases) contains the four archives, SHA-256 `checksums.txt` and release notes. Check all five versions on npm. In a clean environment run `npm install -g puk-cli`, `type -a puk`, `puk --version`, `puk upgrade --check` and `puk upgrade` again at the latest version. Check `puk init` and `puk worker start --preview` on a test board. Record links, platforms and results on the release task.
+For subsequent releases, use a newer stable SemVer. Before 1.0, bump patch for fixes and minor for features. From a clean, up-to-date `main` with Node.js 24 and Git push access to `origin`, run `make release VERSION=0.2.0` with the intended version. **This command publishes changes.** It installs locked dependencies, runs type checking, Biome and tests, then updates the root `package.json`, commits it, tags it and pushes both refs atomically.
+
+On a `vX.Y.Z` tag, [Release](.github/workflows/release.yml) calls CI and waits for all four platform checks. It checks the tag against the root version and publishes the tested tarballs from `distribution`, starting with the four platform packages and finishing with `puk-cli`. It uploads four archives and SHA-256 `checksums.txt` to a draft with generated notes, then publishes the release.
+
+If publication fails, fix the cause and re-run the failed jobs for the same tag in Actions. This keeps the verified artifact, skips published npm versions and resumes uploads to a draft with release notes. The GitHub job stops if it cannot read the release list or finds a draft without notes. In the latter case, generate and save release notes in the draft before retrying. An existing public release is left intact. To exercise failure and retry locally without publishing, run `bun test src/test/release.test.ts`.
+
+Verify the [GitHub release](https://github.com/seoromka/puk/releases) and all five versions on npm. In a clean environment run `npm install -g puk-cli`, `type -a puk`, `puk --version`, `puk upgrade --check` and `puk upgrade` again at the latest version. Check `puk init` and `puk worker start --preview` on a test board. Record links, platforms and results on the release task.
