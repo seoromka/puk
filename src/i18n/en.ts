@@ -50,7 +50,7 @@ export const en = {
 	denied: "Access to Orca denied. Check terminal permissions.",
 	rejected: "request rejected",
 	orcaMissing: (executable: string) =>
-		`Orca CLI (${executable}) not found. Check the installation and PATH.`,
+		`Orca CLI (${executable}) not found. Install Orca and add its CLI to PATH, or use --preview.`,
 	missingIds: (taskId: string) =>
 		`Orca did not return launch IDs for ${taskId}. Check the launch in Orca.`,
 	unconfirmedIds: "Orca did not confirm the launch IDs.",
@@ -85,6 +85,6 @@ export const en = {
 	seconds: "s",
 
 	backlogMissing:
-		"Could not find backlog. Check the Backlog.md installation and PATH.",
+		"Could not find backlog. Install Backlog.md with npm install -g backlog.md and check PATH.",
 	backlogError: "Could not read the Backlog.md board",
 };

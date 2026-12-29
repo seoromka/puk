@@ -281,6 +281,7 @@ test("an unavailable Orca executable points to the CLI installation", () => {
 	});
 	expect(result.exitCode).toBe(1);
 	expect(result.stderr.toString()).toContain("Orca CLI");
+	expect(result.stderr.toString()).toContain("Install Orca");
 });
 
 test("config validation explains why effort requires model", () => {

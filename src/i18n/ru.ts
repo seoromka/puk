@@ -49,7 +49,7 @@ export const ru: typeof en = {
 	denied: "Нет доступа к Orca. Проверьте права терминала.",
 	rejected: "запрос отклонён",
 	orcaMissing: (executable) =>
-		`Не найден Orca CLI (${executable}). Проверьте установку и PATH.`,
+		`Не найден Orca CLI (${executable}). Установите Orca и добавьте её CLI в PATH или используйте --preview.`,
 	missingIds: (taskId) =>
 		`Orca не вернула идентификаторы запуска ${taskId}. Проверьте запуск в Orca.`,
 	unconfirmedIds: "Orca не подтвердила идентификаторы запуска.",
@@ -84,6 +84,6 @@ export const ru: typeof en = {
 	seconds: " с",
 
 	backlogMissing:
-		"Не найдена команда backlog. Проверьте установку Backlog.md и PATH.",
+		"Не найдена команда backlog. Установите Backlog.md командой npm install -g backlog.md и проверьте PATH.",
 	backlogError: "Не удалось прочитать доску Backlog.md",
 };

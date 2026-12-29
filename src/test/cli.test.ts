@@ -288,5 +288,6 @@ test("init explains a missing Backlog.md CLI in both locales", () => {
 		expect(result.code).toBe(1);
 		expect(result.err).toContain(hint);
 		expect(result.err).toContain("PATH");
+		expect(result.err).toContain("npm install -g backlog.md");
 	}
 });

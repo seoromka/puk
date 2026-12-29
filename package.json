@@ -6,8 +6,10 @@
 	"scripts": {
 		"build": "bun build --compile src/cli.ts --outfile dist/puk",
 		"build:release": "sh scripts/build-release.sh",
+		"pack:npm": "node scripts/pack-npm.mjs",
+		"test:npm": "node scripts/test-npm.mjs",
 		"typecheck": "tsc --noEmit",
-		"check": "biome check src package.json tsconfig.json"
+		"check": "biome check src scripts package.json tsconfig.json"
 	},
 	"dependencies": {
 		"commander": "15.1.0",
