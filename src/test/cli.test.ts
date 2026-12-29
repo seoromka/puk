@@ -2,14 +2,23 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
+import { version } from "../../package.json";
 import { bin, run, testProjects } from "./project";
 
 const { temp, board } = testProjects();
+
+test("installed puk prints the project version outside a project with only puk on PATH", () => {
+	const result = run(temp, ["puk", "--version"], bin);
+	expect(result.code, result.err).toBe(0);
+	expect(result.out).toBe(`${version}\n`);
+	expect(result.err).toBe("");
+});
 
 test("installed puk shows help outside a project without Bun on PATH", () => {
 	const help = run(temp, ["puk", "--help"], bin);
 	expect(help.code, help.err).toBe(0);
 	expect(help.out).toContain("Usage: puk");
+	expect(help.out).toContain("--version");
 	expect(help.out).toContain("init");
 });
 

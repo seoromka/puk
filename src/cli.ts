@@ -1,5 +1,6 @@
 import { Command } from "commander";
 import pc from "picocolors";
+import { version } from "../package.json";
 import { init } from "./commands/init";
 import { retry } from "./commands/retry";
 import { status } from "./commands/status";
@@ -7,6 +8,7 @@ import { startWorker } from "./commands/worker";
 
 const program = new Command()
 	.name("puk")
+	.version(version, "--version", "Показать версию puk")
 	.description("Запуск агентов Orca по статусам задач Backlog.md");
 
 program
