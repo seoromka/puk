@@ -7,6 +7,10 @@ export const ru: typeof en = {
 	versions: (current, latest) =>
 		`Установленная версия: ${current}\nДоступная версия: ${latest}`,
 	available: "Доступно обновление.",
+	upgradeHint: (latest) =>
+		`Доступна версия puk ${latest}. Выполните puk upgrade.`,
+	restartHint: (installed, preview) =>
+		`Установлен puk ${installed}. Для перезапуска воркера нажмите Ctrl+C и выполните puk worker start${preview ? " --preview" : ""}.`,
 	wrongPath:
 		"Запущенная копия, PATH и глобальный префикс npm указывают на разные установки. Проверьте type -a puk и npm prefix -g.",
 	updated: (version) => `puk обновлён до ${version}.`,

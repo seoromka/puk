@@ -7,7 +7,11 @@ const root = resolve(import.meta.dir, "../..");
 export const bin = join(root, "dist");
 export const puk = join(bin, "puk");
 
-export const testEnv = { ...process.env, LC_ALL: "en_US.UTF-8" };
+export const testEnv = {
+	...process.env,
+	LC_ALL: "en_US.UTF-8",
+	XDG_CACHE_HOME: "/dev/null",
+};
 
 export function run(
 	cwd: string,

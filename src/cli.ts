@@ -8,6 +8,7 @@ import { upgrade } from "./commands/upgrade";
 import { startWorker } from "./commands/worker";
 import { isRussian, messages } from "./i18n";
 import { localizeCommander } from "./i18n/commander";
+import { refreshLatest } from "./updates";
 
 const program = new Command()
 	.name("puk")
@@ -33,7 +34,8 @@ program
 	.description(messages.start)
 	.action(startWorker);
 try {
-	program.parse();
+	if (process.argv[2] === "--refresh-latest") refreshLatest();
+	else program.parse();
 } catch (error) {
 	console.error(
 		pc.red("puk:"),

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { version } from "../../package.json";
 import {
 	run as invoke,
 	puk,
@@ -42,6 +43,7 @@ test("worker reports connection, limit and default interval, and stops on Ctrl+C
 	const worker = start(cwd);
 	try {
 		const status = await waitForStatus(cwd, "Worker: running");
+		expect(status).toContain(`Worker: running (puk ${version})`);
 		expect(status).toContain("Concurrency: 0/1");
 	} finally {
 		worker.kill("SIGINT");
@@ -53,6 +55,20 @@ test("worker reports connection, limit and default interval, and stops on Ctrl+C
 	expect(log).toContain("\x1b[");
 	expect(run(cwd, puk, "status")).toContain("Worker: stopped");
 }, 12000);
+
+test("status reads a legacy snapshot without attributing the CLI version to the worker", async () => {
+	const cwd = project();
+	await withWorker(cwd, async () => {
+		await waitForStatus(cwd, "Worker: running");
+		const path = join(cwd, ".puk/state/worker/queue.json");
+		const legacy = JSON.parse(readFileSync(path, "utf8"));
+		delete legacy.version;
+		writeFileSync(path, JSON.stringify(legacy));
+		expect(run(cwd, puk, "status")).toContain(
+			"Worker: running\nConcurrency: 0/1",
+		);
+	});
+});
 
 test("projects run independently and a second start cannot replace a live worker", async () => {
 	const a = project();

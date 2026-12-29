@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
 	createReadStream,
@@ -13,6 +13,7 @@ import {
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 
 const { version } = JSON.parse(readFileSync("package.json", "utf8"));
@@ -130,6 +131,107 @@ esac
 	rmSync(npm);
 }
 
+async function testWorkerUpgrade(options, next, upgrade) {
+	const root = mkdtempSync(join(prefix, "workers-"));
+	const env = {
+		...options.env,
+		PATH: `${root}:${options.env.PATH}`,
+		ORCA_CLI_COMMAND: join(root, "orca"),
+	};
+	writeFileSync(
+		join(root, "backlog"),
+		`#!/bin/sh
+case "$1" in
+statistics) echo '{"scope":{"statuses":["To Do","Done"]}}' ;;
+task) echo '{"tasks":[{"id":"TASK-1","title":"Test","status":"To Do","dependencies":[],"priority":null,"isBlocked":false}]}' ;;
+esac`,
+		{ mode: 0o755 },
+	);
+	writeFileSync(
+		env.ORCA_CLI_COMMAND,
+		`#!/bin/sh
+case "$2" in
+--environment) result='{"runtime":{"reachable":true}}' ;;
+run-current) result='{"runId":null}' ;;
+worker-start)
+	cat >> launches
+	result='{"runId":"r","taskId":"t","dispatchId":"d"}' ;;
+inbox) result='{"messages":[]}' ;;
+worker-show) result='{"dispatch":{"runId":"r","taskId":"t","id":"d","status":"dispatched"},"observation":{"status":"live","exactWorker":true}}' ;;
+*) exit 1 ;;
+esac
+echo '{"ok":true,"result":'"$result"'}'`,
+		{ mode: 0o755 },
+	);
+	function project() {
+		const cwd = mkdtempSync(join(root, "project-"));
+		const puk = (...args) =>
+			execFileSync("puk", args, { cwd, env, encoding: "utf8" });
+		puk("init");
+		writeFileSync(
+			join(cwd, ".puk/puk.yml"),
+			"backlog_pull_interval: 1\nstages:\n  To Do: {agent: codex, prompt: run}\n",
+		);
+		return { cwd, puk };
+	}
+	const workers = [];
+	function start({ cwd }) {
+		const child = spawn("puk", ["worker", "start"], { cwd, env });
+		const worker = { child, log: "", exited: once(child, "exit") };
+		workers.push(worker);
+		child.stdout.on("data", (chunk) => {
+			worker.log += chunk;
+		});
+		child.stderr.on("data", (chunk) => {
+			worker.log += chunk;
+		});
+		return worker;
+	}
+	async function wait(worker, text) {
+		const deadline = Date.now() + 10000;
+		while (!worker.log.includes(text)) {
+			assert.ok(
+				worker.child.exitCode === null && Date.now() < deadline,
+				`Waiting for ${text}: ${worker.log}`,
+			);
+			await sleep(50);
+		}
+	}
+	function check({ cwd, puk }, expected) {
+		const output = puk("status");
+		assert.ok(output.includes(`Worker: running (puk ${expected})`), output);
+		assert.match(output, /TASK-1.*Running.*Dispatch d/);
+		assert.equal(readFileSync(join(cwd, "launches"), "utf8"), "run");
+	}
+	const a = project();
+	const b = project();
+	try {
+		const first = start(a);
+		const second = start(b);
+		for (const worker of [first, second]) await wait(worker, "Dispatch d");
+		await upgrade();
+		for (const worker of [first, second]) await wait(worker, "Restart");
+		check(a, version);
+		check(b, version);
+		await sleep(1100);
+		first.child.kill("SIGINT");
+		await first.exited;
+		const replacement = start(a);
+		await wait(replacement, "Restored");
+		await wait(replacement, "Connected to Backlog.md");
+		check(a, next);
+		check(b, version);
+		for (const worker of [first, second])
+			assert.equal(worker.log.match(/Restart/g)?.length, 1);
+		assert.doesNotMatch(replacement.log, /Restart/);
+	} finally {
+		for (const { child, exited } of workers) {
+			if (child.exitCode === null) child.kill("SIGINT");
+			await exited;
+		}
+	}
+}
+
 // Pass a second, newer version packed in dist/npm to exercise a real upgrade.
 async function testUpgrade(origin, next, json = true) {
 	const paths = [
@@ -200,7 +302,10 @@ async function testUpgrade(origin, next, json = true) {
 		/global version check failed/,
 	);
 	assert.equal(await puk("--version"), `${version}\n`);
-	assert.ok((await puk("upgrade")).includes(`Updated puk to ${next}`));
+	const upgrade = async () =>
+		assert.ok((await puk("upgrade")).includes(`Updated puk to ${next}`));
+	if (json) await testWorkerUpgrade(options, next, upgrade);
+	else await upgrade();
 	assert.equal(await puk("--version"), `${next}\n`);
 	assert.match(await puk("update"), /No update needed/);
 	for (const [name, entry] of original) packages.set(name, entry);
@@ -213,7 +318,7 @@ async function testUpgrade(origin, next, json = true) {
 const modules = join(prefix, "lib/node_modules/puk-cli/node_modules");
 const isolatedOptions = {
 	cwd: prefix,
-	env: { PATH: bin, LC_ALL: "C" },
+	env: { PATH: bin, LC_ALL: "C", HOME: prefix },
 	encoding: "utf8",
 	timeout: 10000,
 };

@@ -5,6 +5,10 @@ export const en = {
 	versions: (current: string, latest: string) =>
 		`Installed: ${current}\nAvailable: ${latest}`,
 	available: "Update available.",
+	upgradeHint: (latest: string) =>
+		`puk ${latest} is available. Run puk upgrade.`,
+	restartHint: (installed: string, preview: boolean) =>
+		`puk ${installed} is installed. Restart this worker with Ctrl+C, then puk worker start${preview ? " --preview" : ""}.`,
 	wrongPath:
 		"The running copy, PATH and npm prefix -g must point to the same installation. Check type -a puk and npm prefix -g.",
 	updated: (version: string) => `Updated puk to ${version}.`,

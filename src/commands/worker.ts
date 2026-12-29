@@ -39,6 +39,7 @@ import {
 	type Outcome,
 	readOutcomes,
 } from "../orca/cli";
+import { workerNotifications } from "../updates";
 
 function log(message: string) {
 	console.log(pc.dim(new Date().toTimeString().slice(0, 8)), pc.green(message));
@@ -129,6 +130,7 @@ export function startWorker({ preview = false }: { preview?: boolean }) {
 			log(messages.connected);
 		}
 		log(messages.started(config.concurrency, config.backlog_pull_interval));
+		const notification = workerNotifications(preview);
 		const { active, history } = loadRuns({ preview });
 		const unconfirmed = new Map([...active.keys()].map((id) => [id, ""]));
 		function reconcileWorkers() {
@@ -220,6 +222,8 @@ export function startWorker({ preview = false }: { preview?: boolean }) {
 			}
 		}
 		async function poll(initial: boolean) {
+			const hint = notification();
+			if (hint) log(hint);
 			for (const run of unsaved.values()) persist(run);
 			let view: ReturnType<typeof readQueue> | undefined;
 			for (const reports of readOutcomes(active.values())) {

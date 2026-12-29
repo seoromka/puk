@@ -66,11 +66,16 @@ export function upgrade({ check }: { check?: boolean }) {
 	}
 }
 
-function runUpgrade(temp: string, check = false) {
-	const cache = join(temp, "cache");
+export function latestVersion(cache: string) {
 	const latest = npm("view", "puk-cli@latest", "version", "--cache", cache);
 	if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(latest))
 		throw new Error(messages.invalidLatest);
+	return latest;
+}
+
+function runUpgrade(temp: string, check = false) {
+	const cache = join(temp, "cache");
+	const latest = latestVersion(cache);
 	console.log(messages.versions(version, latest));
 	if (Bun.semver.order(latest, version) <= 0) {
 		console.log(messages.upToDate);

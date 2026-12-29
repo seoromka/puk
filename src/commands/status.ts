@@ -1,11 +1,19 @@
 import { workerStatus } from "../file-system/worker";
 import { formatPausedTask, formatRun } from "../formatters/run";
 import { messages } from "../i18n";
+import { checkForUpdates, updateHint } from "../updates";
 
 export function status() {
+	checkForUpdates();
+	const hint = updateHint();
+	if (hint) console.log(hint);
 	const state = workerStatus();
 	if (!state) return console.log(messages.stopped);
-	console.log(messages.running);
+	console.log(
+		state.version
+			? `${messages.running} (puk ${state.version})`
+			: messages.running,
+	);
 	if (state.dispatchError)
 		console.log(`${messages.dispatchStopped}: ${state.dispatchError}`);
 	console.log(

@@ -7,6 +7,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { version } from "../../package.json";
 import type { PausedTask } from "../core/queue";
 import { messages } from "../i18n";
 import { configDir } from "./config";
@@ -17,6 +18,7 @@ const lockPath = join(directory, "worker.lock");
 const snapshotPath = join(directory, "queue.json");
 
 type Snapshot = {
+	version?: string;
 	dispatchError?: string;
 	unconfirmed?: Record<string, string>;
 	active: (StartingRun | ActiveRun)[];
@@ -93,6 +95,9 @@ export function workerStatus(): Snapshot | undefined {
 
 export function publishStatus(snapshot: Snapshot) {
 	const temp = join(directory, "queue.tmp");
-	writeFileSync(temp, JSON.stringify({ ...snapshot, pid: process.pid }));
+	writeFileSync(
+		temp,
+		JSON.stringify({ ...snapshot, pid: process.pid, version }),
+	);
 	renameSync(temp, snapshotPath);
 }
