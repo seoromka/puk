@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import type { PausedTask } from "../core/queue";
+import { messages } from "../i18n";
 import { configDir } from "./config";
 import type { ActiveRun, StartingRun } from "./run";
 
@@ -42,7 +43,7 @@ export function claimWorker() {
 		rmSync(snapshotPath, { force: true });
 	} catch (error) {
 		lock.close();
-		if (busy(error)) throw new Error("Воркер в этом проекте уже работает.");
+		if (busy(error)) throw new Error(messages.busy);
 		throw error;
 	}
 	return () => {

@@ -29,6 +29,7 @@ import {
 	formatPausedTask,
 	formatRun,
 } from "../formatters/run";
+import { messages } from "../i18n";
 import {
 	checkOrca,
 	confirmWorker,
@@ -100,8 +101,7 @@ function workerConfig(preview: boolean) {
 }
 
 export function startWorker({ preview = false }: { preview?: boolean }) {
-	if (!existsSync(configPath))
-		throw new Error(`Нет ${configPath}. Выполните puk init.`);
+	if (!existsSync(configPath)) throw new Error(messages.noConfig(configPath));
 	const release = claimWorker();
 	try {
 		let config = workerConfig(preview);
@@ -110,7 +110,7 @@ export function startWorker({ preview = false }: { preview?: boolean }) {
 		let dispatchError: string | undefined;
 		function stopDispatch(message: string) {
 			dispatchError = message;
-			console.error(pc.red("Выдача остановлена."), message);
+			console.error(pc.red(`${messages.dispatchStopped}.`), message);
 		}
 		function persist(run: ActiveRun | FinishedRun) {
 			try {
@@ -119,18 +119,16 @@ export function startWorker({ preview = false }: { preview?: boolean }) {
 			} catch (error) {
 				if (!unsaved.has(run.taskId))
 					stopDispatch(
-						`${run.taskId} (Dispatch ${run.orca.dispatchId}) — ошибка записи: ${error instanceof Error ? error.message : error}`,
+						`${run.taskId} (Dispatch ${run.orca.dispatchId}) — ${messages.writeError}: ${error instanceof Error ? error.message : error}`,
 					);
 				unsaved.set(run.taskId, run);
 			}
 		}
 		if (config.live) {
 			checkOrca();
-			log("Подключено к Orca.");
+			log(messages.connected);
 		}
-		log(
-			`Воркер запущен. Лимит проекта: ${config.concurrency}. Интервал: ${config.backlog_pull_interval} с.`,
-		);
+		log(messages.started(config.concurrency, config.backlog_pull_interval));
 		const { active, history } = loadRuns({ preview });
 		const unconfirmed = new Map([...active.keys()].map((id) => [id, ""]));
 		function reconcileWorkers() {
@@ -140,7 +138,7 @@ export function startWorker({ preview = false }: { preview?: boolean }) {
 				try {
 					confirmWorker(run.orca);
 					unconfirmed.delete(id);
-					log(`Восстановлен запуск: ${formatRun(run)}`);
+					log(`${messages.restored}: ${formatRun(run)}`);
 				} catch (error) {
 					const message =
 						error instanceof Error ? error.message : String(error);
@@ -160,12 +158,11 @@ export function startWorker({ preview = false }: { preview?: boolean }) {
 				// Keep the last valid interval and limits for monitoring only.
 				const message = error instanceof Error ? error.message : String(error);
 				if (message !== configError)
-					console.error(pc.red("Выдача приостановлена."), message);
+					console.error(pc.red(messages.paused), message);
 				configError = message;
 				return;
 			}
-			if (configError && !dispatchError)
-				log("Настройки исправлены. Выдача возобновлена.");
+			if (configError && !dispatchError) log(messages.resumed);
 			configError = undefined;
 		}
 		function readQueue() {
@@ -218,7 +215,7 @@ export function startWorker({ preview = false }: { preview?: boolean }) {
 				if (!active.size && !unsaved.size) throw error;
 				if (!dispatchError)
 					stopDispatch(
-						`Ошибка записи снимка: ${error instanceof Error ? error.message : error}`,
+						`${messages.snapshotError}: ${error instanceof Error ? error.message : error}`,
 					);
 			}
 		}
@@ -253,8 +250,7 @@ export function startWorker({ preview = false }: { preview?: boolean }) {
 			}
 			const alreadyPublished = view !== undefined && !initial;
 			if (!view) view = readQueue();
-			if (initial)
-				log(`Подключено к Backlog.md. В очереди: ${view.queue.length}.`);
+			if (initial) log(messages.boardConnected(view.queue.length));
 			if (!alreadyPublished) publish(view);
 			if (Date.now() - lastProgress >= 60000) {
 				for (const run of active.values())
@@ -317,7 +313,7 @@ export function startWorker({ preview = false }: { preview?: boolean }) {
 				.map(({ id, status }) => `${id} (${status})`)
 				.join(", ");
 			if (queued !== lastQueue) {
-				log(queued ? `В очереди: ${queued}` : "Очередь пуста");
+				log(queued ? `${messages.queued}: ${queued}` : messages.empty);
 				lastQueue = queued;
 			}
 		}
@@ -344,7 +340,7 @@ export function startWorker({ preview = false }: { preview?: boolean }) {
 					if (stopped) return;
 					stop();
 					console.error(
-						pc.red("Воркер остановлен."),
+						pc.red(`${messages.stopped}.`),
 						error instanceof Error ? error.message : error,
 					);
 					process.exitCode = 1;

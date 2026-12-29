@@ -1,4 +1,5 @@
 import type { Launch } from "../core/queue";
+import { messages } from "../i18n";
 
 const executable =
 	process.env.ORCA_CLI_COMMAND ||
@@ -7,8 +8,8 @@ const executable =
 		: process.platform === "linux"
 			? "orca-ide"
 			: "orca");
-const offline = "Запустите Orca и повторите puk worker start.";
-const session = "Выполните puk worker start во встроенном терминале Orca.";
+const offline = messages.offline;
+const session = messages.session;
 
 type Receipt = {
 	ok: boolean;
@@ -44,13 +45,13 @@ export class OrcaLaunchError extends Error {
 function failureMessage(error: Receipt["error"], stderr: string) {
 	switch (error?.code) {
 		case "runtime_access_denied":
-			return "Нет доступа к Orca. Проверьте права терминала.";
+			return messages.denied;
 		case "runtime_unavailable":
 			return offline;
 		case "no_active_sender_terminal":
 			return session;
 		default:
-			return `Orca (${error?.code ?? "unknown"}): ${error?.message || stderr || "запрос отклонён"}`;
+			return `Orca (${error?.code ?? "unknown"}): ${error?.message || stderr || messages.rejected}`;
 	}
 }
 
@@ -67,7 +68,7 @@ function orca(args: string[], spec?: string) {
 	try {
 		response = JSON.parse(proc.stdout.toString());
 	} catch {
-		throw new Error(`Orca не вернула JSON. ${proc.stderr.toString().trim()}`);
+		throw new Error(`${messages.noJSON} ${proc.stderr.toString().trim()}`);
 	}
 	const { error, result } = response;
 	if (!proc.success || !response.ok || !result) {
@@ -90,10 +91,7 @@ function orca(args: string[], spec?: string) {
 }
 
 export function checkOrca() {
-	if (!Bun.which(executable))
-		throw new Error(
-			`Не найден Orca CLI (${executable}). Проверьте установку и PATH.`,
-		);
+	if (!Bun.which(executable)) throw new Error(messages.orcaMissing(executable));
 	const status = orca(["status"]);
 	if ((status.app as { running?: boolean } | undefined)?.running === false)
 		throw new Error(offline);
@@ -134,11 +132,7 @@ export function launchAgent({ id: taskId, status, title, stage }: Launch) {
 	if (stage.effort) args.push("--effort", stage.effort);
 	const result = orca(args, stage.prompt.replaceAll("{{task.id}}", taskId));
 	const ids = dispatchIds(result);
-	if (!ids)
-		throw new OrcaLaunchError(
-			`Orca не вернула идентификаторы запуска ${taskId}. Проверьте запуск в Orca.`,
-			result,
-		);
+	if (!ids) throw new OrcaLaunchError(messages.missingIds(taskId), result);
 	return ids;
 }
 
@@ -164,15 +158,13 @@ export function confirmWorker({ dispatchId, runId, taskId }: Dispatch) {
 		dispatch.runId !== runId ||
 		dispatch.taskId !== taskId
 	)
-		throw new Error("Orca не подтвердила идентификаторы запуска.");
+		throw new Error(messages.unconfirmedIds);
 	if (
 		dispatch.status !== "dispatched" ||
 		observation?.status !== "live" ||
 		observation.exactWorker !== true
 	)
-		throw new Error(
-			"Orca не подтвердила активность агента. Ожидается worker_done.",
-		);
+		throw new Error(messages.unconfirmedAgent);
 }
 
 function reportTime(value: unknown) {
@@ -225,7 +217,7 @@ function reportedOutcome<T extends { orca: Dispatch }>(
 }
 
 function readInbox(runId: string, limit: number) {
-	const { messages } = orca([
+	const { messages: inbox } = orca([
 		"orchestration",
 		"inbox",
 		"--terminal",
@@ -234,9 +226,8 @@ function readInbox(runId: string, limit: number) {
 		String(limit),
 		"--full",
 	]);
-	if (!Array.isArray(messages))
-		throw new Error("Orca не вернула историю сообщений.");
-	return messages;
+	if (!Array.isArray(inbox)) throw new Error(messages.noHistory);
+	return inbox;
 }
 
 export function* readOutcomes<T extends { taskId: string; orca: Dispatch }>(
@@ -246,20 +237,20 @@ export function* readOutcomes<T extends { taskId: string; orca: Dispatch }>(
 		const pending = new Map(group.map((run) => [run.orca.dispatchId, run]));
 		// Read coordinator history without consuming mail. Include reports already delivered to the chat.
 		for (let limit = 50; ; limit *= 2) {
-			let messages: unknown[];
+			let page: unknown[];
 			try {
-				messages = readInbox(runId, limit);
+				page = readInbox(runId, limit);
 			} catch (error) {
 				const tasks = [...pending.values()]
 					.map(({ taskId, orca }) => `${taskId} (Dispatch ${orca.dispatchId})`)
 					.join(", ");
 				throw new Error(
-					`Не удалось проверить отчёты ${tasks} — ${error instanceof Error ? error.message : error}`,
+					`${messages.reports(tasks)} — ${error instanceof Error ? error.message : error}`,
 					{ cause: error },
 				);
 			}
 			const reports = [];
-			for (const message of messages) {
+			for (const message of page) {
 				const report = reportedOutcome(message, pending);
 				if (!report) continue;
 				pending.delete(report.run.orca.dispatchId);
@@ -267,7 +258,7 @@ export function* readOutcomes<T extends { taskId: string; orca: Dispatch }>(
 			}
 			// Let the worker persist and publish this page before requesting more history.
 			yield reports;
-			if (!pending.size || messages.length < limit) break;
+			if (!pending.size || page.length < limit) break;
 		}
 	}
 }

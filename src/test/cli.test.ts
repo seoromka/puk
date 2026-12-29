@@ -22,8 +22,43 @@ test("installed puk shows help outside a project without Bun on PATH", () => {
 	expect(help.out).toContain("init");
 });
 
-function pukInit(cwd: string) {
-	return run(cwd, ["puk", "init"], [bin, cwd, process.env.PATH].join(":"));
+test("help uses LC_ALL, LC_MESSAGES and LANG in order, preserving commands and flags", () => {
+	for (const [locale, usage, preview] of [
+		[
+			{ LC_ALL: "ru_RU.UTF-8", LC_MESSAGES: "en" },
+			"Использование",
+			"Показать очередь",
+		],
+		[
+			{ LC_ALL: "", LC_MESSAGES: "en-GB", LANG: "ru" },
+			"Usage",
+			"Preview the queue",
+		],
+		[
+			{ LC_ALL: "", LC_MESSAGES: "", LANG: "ru-RU" },
+			"Использование",
+			"Показать очередь",
+		],
+		[{ LC_ALL: "C" }, "Usage", "Preview the queue"],
+	] as const) {
+		const help = run(temp, ["puk", "worker", "start", "--help"], bin, locale);
+		expect(help.code, help.err).toBe(0);
+		expect(help.out).toContain(`${usage}: puk worker start`);
+		expect(help.out).toContain("--preview");
+		expect(help.out).toContain(preview);
+	}
+	const root = run(temp, ["puk", "--help"], bin, { LC_ALL: "ru" });
+	expect(root.out).toContain("Команды:");
+	expect(root.out).toContain("Показать справку");
+	expect(root.out).not.toMatch(
+		/Usage|Options|Commands|display help|\[options\]|\[command\]/,
+	);
+});
+
+function pukInit(cwd: string, LC_ALL = "en") {
+	return run(cwd, ["puk", "init"], [bin, cwd, process.env.PATH].join(":"), {
+		LC_ALL,
+	});
 }
 
 test("init creates a manual stage for each board status without invoking Orca", () => {
@@ -113,7 +148,7 @@ test("repeated init checks doc-2 inline and file prompts without rewriting the p
 	writeFileSync(join(cwd, ".puk/prompts/review.md"), "Проверь {{task.id}}");
 	const checked = pukInit(cwd);
 	expect(checked.code, checked.err).toBe(0);
-	expect(checked.out).toContain("Автоматических этапов на доске: 0");
+	expect(checked.out).toContain("Automatic stages on the board: 0");
 	expect(readFileSync(join(cwd, ".puk/puk.yml"), "utf8")).toBe(example);
 	expect(readFileSync(coding, "utf8")).toBe("Выполни {{task.id}}");
 });
@@ -178,7 +213,8 @@ test("init follows custom board names and counts only runnable stages on that bo
 		`#!/bin/sh\necho '${JSON.stringify(summary)}'\n`,
 		{ mode: 0o755 },
 	);
-	const first = pukInit(cwd);
+	const first = pukInit(cwd, "ru");
+	expect(first.out).toContain("Все этапы ручные");
 	expect(first.code, first.err).toBe(0);
 	const file = join(cwd, ".puk/puk.yml");
 	expect(parse(readFileSync(file, "utf8")).stages).toEqual({
@@ -186,10 +222,71 @@ test("init follows custom board names and counts only runnable stages on that bo
 		"Code Review": { human: true },
 		Commit: { human: true },
 	});
-	writeFileSync(file, example);
 	writeFileSync(join(cwd, ".puk/prompts/coding.md"), "Выполни {{task.id}}");
 	writeFileSync(join(cwd, ".puk/prompts/review.md"), "Проверь {{task.id}}");
-	const checked = pukInit(cwd);
-	expect(checked.code, checked.err).toBe(0);
-	expect(checked.out).toContain("Автоматических этапов на доске: 1");
+	for (const [locale, count, error] of [
+		[
+			"en_US.UTF-8",
+			"Automatic stages on the board: 1",
+			"Specify either prompt or prompt_file",
+		],
+		[
+			"ru_RU.UTF-8",
+			"Автоматических этапов на доске: 1",
+			"Укажите ровно одно поле",
+		],
+	] as const) {
+		writeFileSync(file, example);
+		const checked = pukInit(cwd, locale);
+		expect(checked.code, checked.err).toBe(0);
+		expect(checked.out).toContain(count);
+		expect(readFileSync(file, "utf8")).toBe(example);
+		writeFileSync(file, "stages: {На очереди: {agent: codex}}");
+		const invalid = pukInit(cwd, locale);
+		expect(invalid.code).toBe(1);
+		expect(invalid.err).toContain("На очереди");
+		expect(invalid.err).toContain(error);
+	}
+});
+
+test("argument errors and suggestions follow the locale and keep the original input", () => {
+	for (const [args, english, russian] of [
+		[["stats"], "unknown command 'stats'", "неизвестная команда 'stats'"],
+		[
+			["worker", "start", "--prevew"],
+			"Did you mean --preview?",
+			"Возможно, вы имели в виду --preview?",
+		],
+		[
+			["retry"],
+			"missing required argument 'task-id'",
+			"не указан обязательный аргумент 'task-id'",
+		],
+		[
+			["status", "extra"],
+			"too many arguments for 'status'",
+			"слишком много аргументов для 'status'",
+		],
+	] as const) {
+		for (const [LC_ALL, expected] of [
+			["ru", russian],
+			["en", english],
+		] as const) {
+			const result = run(temp, ["puk", ...args], bin, { LC_ALL });
+			expect(result.code).toBe(1);
+			expect(result.err).toContain(expected);
+		}
+	}
+});
+
+test("init explains a missing Backlog.md CLI in both locales", () => {
+	for (const [LC_ALL, hint] of [
+		["ru", "Не найдена команда backlog"],
+		["en", "Could not find backlog"],
+	] as const) {
+		const result = run(temp, ["puk", "init"], bin, { LC_ALL });
+		expect(result.code).toBe(1);
+		expect(result.err).toContain(hint);
+		expect(result.err).toContain("PATH");
+	}
 });

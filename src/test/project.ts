@@ -7,10 +7,17 @@ const root = resolve(import.meta.dir, "../..");
 export const bin = join(root, "dist");
 export const puk = join(bin, "puk");
 
-export function run(cwd: string, cmd: string[], path = process.env.PATH) {
+export const testEnv = { ...process.env, LC_ALL: "en_US.UTF-8" };
+
+export function run(
+	cwd: string,
+	cmd: string[],
+	path = process.env.PATH,
+	locale: NodeJS.ProcessEnv = {},
+) {
 	const result = Bun.spawnSync(cmd, {
 		cwd,
-		env: { ...process.env, PATH: path },
+		env: { ...testEnv, PATH: path, ...locale },
 		timeout: 10000,
 	});
 	return {

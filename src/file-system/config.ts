@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
+import { messages } from "../i18n";
 
 export const configDir = ".puk";
 export const configPath = join(configDir, "puk.yml");
@@ -23,33 +24,33 @@ function mapping(
 	field: string,
 ): asserts value is Record<string, unknown> {
 	if (!value || typeof value !== "object" || Array.isArray(value)) {
-		throw new Error(`${field} должен быть словарём YAML.`);
+		throw new Error(messages.mapping(field));
 	}
 }
 
 function positiveInteger(value: unknown, field: string): number {
 	if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) {
-		throw new Error(`${field} должен быть целым числом больше нуля.`);
+		throw new Error(messages.integer(field));
 	}
 	return value;
 }
 
 function text(value: unknown, field: string): string {
 	if (typeof value !== "string" || !value.trim()) {
-		throw new Error(`Укажите непустую строку в ${field}.`);
+		throw new Error(messages.text(field));
 	}
 	return value;
 }
 
 function readStage(stage: unknown): Stage {
-	mapping(stage, "Этап");
+	mapping(stage, messages.stage);
 	if (stage.human === true) return { human: true };
 	if (stage.human !== undefined && stage.human !== false) {
-		throw new Error("Укажите true или false в human.");
+		throw new Error(messages.human);
 	}
 	const agent = text(stage.agent, "agent");
 	if ((stage.prompt === undefined) === (stage.prompt_file === undefined)) {
-		throw new Error("Укажите ровно одно поле — prompt или prompt_file.");
+		throw new Error(messages.prompt);
 	}
 	let prompt: string;
 	if (stage.prompt_file !== undefined) {
@@ -63,7 +64,7 @@ function readStage(stage: unknown): Stage {
 
 function stageOptions(stage: Record<string, unknown>) {
 	if (stage.effort !== undefined && stage.model === undefined)
-		throw new Error("Для effort укажите также model.");
+		throw new Error(messages.effort);
 	const optional = <T>(
 		field: string,
 		validate: (value: unknown, name: string) => T,
@@ -80,7 +81,7 @@ function parseConfig<T>(parseStage: (stage: unknown) => T) {
 	let location = configPath;
 	try {
 		const config: unknown = parse(readFileSync(configPath, "utf8"));
-		mapping(config, "Корень файла");
+		mapping(config, messages.root);
 		const {
 			backlog_pull_interval = defaults.backlog_pull_interval,
 			concurrency = defaults.concurrency,
@@ -96,13 +97,13 @@ function parseConfig<T>(parseStage: (stage: unknown) => T) {
 			stages: new Map<string, T>(),
 		};
 		for (const [name, stage] of Object.entries(stages)) {
-			location = `${configPath}, этап «${name}»`;
+			location = messages.stageLocation(configPath, name);
 			result.stages.set(name, parseStage(stage));
 		}
 		return result;
 	} catch (error) {
 		throw new Error(
-			`${location} — ${error instanceof Error ? error.message : error}`,
+			`${messages.invalidConfig}: ${location} — ${error instanceof Error ? error.message : error}`,
 			{ cause: error },
 		);
 	}
@@ -115,7 +116,7 @@ export function readConfig() {
 // Queue preview does not dispatch work. Only an explicit opt-in can omit the executor.
 export function readQueueConfig() {
 	return parseConfig((stage) => {
-		mapping(stage, "Этап");
+		mapping(stage, messages.stage);
 		if (
 			stage.human === false &&
 			stage.agent === undefined &&

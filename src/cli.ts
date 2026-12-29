@@ -5,33 +5,25 @@ import { init } from "./commands/init";
 import { retry } from "./commands/retry";
 import { status } from "./commands/status";
 import { startWorker } from "./commands/worker";
+import { isRussian, messages } from "./i18n";
+import { localizeCommander } from "./i18n/commander";
 
 const program = new Command()
 	.name("puk")
-	.version(version, "--version", "Показать версию puk")
-	.description("Запуск агентов Orca по статусам задач Backlog.md");
+	.version(version, "--version", messages.version)
+	.description(messages.description);
 
-program
-	.command("init")
-	.description("Подготовить настройки проекта в .puk/")
-	.action(init);
-program
-	.command("status")
-	.description("Показать состояние воркера и очередь")
-	.action(status);
-program
-	.command("retry <task-id>")
-	.description("Разрешить одну повторную попытку по полному номеру задачи")
-	.action(retry);
+if (isRussian) localizeCommander(program);
+
+program.command("init").description(messages.init).action(init);
+program.command("status").description(messages.status).action(status);
+program.command("retry <task-id>").description(messages.retry).action(retry);
 program
 	.command("worker")
-	.description("Воркер проекта")
+	.description(messages.worker)
 	.command("start")
-	.option(
-		"--preview",
-		"Показать очередь без подключения к Orca и запуска агентов",
-	)
-	.description("Следить за очередью задач Backlog.md")
+	.option("--preview", messages.preview)
+	.description(messages.start)
 	.action(startWorker);
 try {
 	program.parse();

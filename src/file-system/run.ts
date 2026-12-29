@@ -6,6 +6,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { messages } from "../i18n";
 import { type Dispatch, dispatchIds, type Outcome } from "../orca/cli";
 import { configDir } from "./config";
 
@@ -83,7 +84,7 @@ export function clearStarting(run: PendingRun) {
 	const contents = readFile(path);
 	if (contents === undefined) return;
 	if (!matchesAttempt(run, parseState(path, contents)))
-		throw new Error(`Не совпадают данные запуска ${run.taskId} (${path}).`);
+		throw new Error(messages.mismatch(run.taskId, path));
 	rmSync(path);
 }
 
@@ -103,7 +104,7 @@ function parseState(path: string, contents: string) {
 	} catch {
 		// Include the affected task even when the JSON parser cannot read its ID.
 	}
-	throw new Error(`Повреждён файл состояния запуска — ${path}.`);
+	throw new Error(messages.corrupt(path));
 }
 
 function validCompletion(run: StartingRun & Partial<FinishedRun>) {
@@ -143,8 +144,7 @@ export function readRun(taskId: string): ActiveRun | FinishedRun | undefined {
 	const path = join(directory, `${taskId}.json`);
 	const contents = readFile(path);
 	if (contents === undefined) return;
-	if (!contents.trim())
-		throw new Error(`Пустой файл состояния запуска — ${path}.`);
+	if (!contents.trim()) throw new Error(messages.emptyFile(path));
 	const run = parseState(path, contents);
 	if (
 		run?.taskId !== taskId ||
@@ -161,7 +161,7 @@ export function readRun(taskId: string): ActiveRun | FinishedRun | undefined {
 		(("runsByStage" in run || "attemptId" in run) &&
 			!validCounts(run.runsByStage, run.stage))
 	)
-		throw new Error(`Не удалось подтвердить запись запуска — ${path}.`);
+		throw new Error(messages.invalidRun(path));
 	// Older records only identify the most recent attempt.
 	run.runsByStage ??= { [run.stage]: 1 };
 	return run;
@@ -230,9 +230,7 @@ function recoverPending(taskId: string, path: string) {
 		return;
 	}
 	const ids = marker.orca ? ` ${JSON.stringify(marker.orca)}` : "";
-	throw new Error(
-		`Не подтверждён запуск ${taskId} (${path}).${ids} Проверьте запуск в Orca.`,
-	);
+	throw new Error(messages.unconfirmedRun(taskId, path, ids));
 }
 
 export function loadRuns({ preview }: { preview: boolean }) {

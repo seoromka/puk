@@ -1,3 +1,6 @@
+import { messages } from "../i18n";
+import { backlogJSON } from "./cli";
+
 export type Task = {
 	id: string;
 	title: string;
@@ -8,17 +11,8 @@ export type Task = {
 };
 
 function listTasks(...options: string[]): Task[] {
-	const result = Bun.spawnSync([
-		"backlog",
-		"task",
-		"list",
-		...options,
-		"--json",
-	]);
-	if (!result.success) throw new Error(result.stderr.toString().trim());
-	const { tasks } = JSON.parse(result.stdout.toString());
-	if (!Array.isArray(tasks))
-		throw new Error("Backlog.md не вернул список задач.");
+	const tasks = backlogJSON("task", "list", ...options)?.tasks;
+	if (!Array.isArray(tasks)) throw new Error(messages.tasks);
 	return tasks;
 }
 

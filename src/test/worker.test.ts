@@ -1,7 +1,14 @@
 import { expect, test } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { puk, checked as run, testProjects, waitForStatus } from "./project";
+import {
+	run as invoke,
+	puk,
+	checked as run,
+	testEnv,
+	testProjects,
+	waitForStatus,
+} from "./project";
 
 const { board } = testProjects();
 
@@ -15,11 +22,12 @@ test("status reports a stopped worker in a new project", () => {
 	expect(run(project(), puk, "status")).toContain("Worker: stopped");
 });
 
-function start(cwd: string) {
+function start(cwd: string, LC_ALL = "en") {
 	return Bun.spawn([puk, "worker", "start", "--preview"], {
 		cwd,
 		env: {
-			...process.env,
+			...testEnv,
+			LC_ALL,
 			PATH: `${join(cwd, ".puk")}:${process.env.PATH}`,
 			FORCE_COLOR: "1",
 			NO_COLOR: undefined,
@@ -41,7 +49,7 @@ test("worker reports connection, limit and default interval, and stops on Ctrl+C
 	}
 	const log = await new Response(worker.stdout).text();
 	expect(log).toContain("Backlog.md");
-	expect(log).toContain("5 с");
+	expect(log).toContain("5 s");
 	expect(log).toContain("\x1b[");
 	expect(run(cwd, puk, "status")).toContain("Worker: stopped");
 }, 12000);
@@ -56,10 +64,11 @@ test("projects run independently and a second start cannot replace a live worker
 		writeFileSync(join(a, ".puk/puk.yml"), "stages: [");
 		const second = Bun.spawnSync([puk, "worker", "start", "--preview"], {
 			cwd: a,
+			env: testEnv,
 			timeout: 5000,
 		});
 		expect(second.exitCode).toBe(1);
-		expect(second.stderr.toString()).toContain("уже работает");
+		expect(second.stderr.toString()).toContain("already running");
 		workers[0]?.kill("SIGINT");
 		await workers[0]?.exited;
 		expect(run(a, puk, "status")).toContain("Worker: stopped");
@@ -168,17 +177,17 @@ test("an idle preview survives invalid YAML and reloads manual stages without Or
 	writeFileSync(config, queueConfig);
 	task(cwd, "create", "A");
 	const errors = await withWorker(cwd, async () => {
-		await waitForStatus(cwd, "Очередь пуста");
+		await waitForStatus(cwd, "Queue is empty");
 		writeFileSync(config, "stages: [");
-		await waitForStatus(cwd, "Выдача остановлена");
+		await waitForStatus(cwd, "Dispatch stopped");
 		task(cwd, "create", "B", "-s", "In Progress");
 		await waitForStatus(cwd, "TASK-2  In Progress  Queued");
 		writeFileSync(config, "stages: {To Do: {human: false}}");
 		const status = await waitForStatus(cwd, "TASK-1  To Do  Queued");
 		expect(status).not.toContain("TASK-2");
-		expect(status).not.toContain("Выдача остановлена");
+		expect(status).not.toContain("Dispatch stopped");
 	});
-	expect(errors.match(/Выдача приостановлена/g)).toHaveLength(1);
+	expect(errors.match(/Dispatch paused/g)).toHaveLength(1);
 	expect(errors).toContain(".puk/puk.yml");
 }, 15000);
 
@@ -196,7 +205,7 @@ test("a live project picks up moves and waits for every dependency to reach the 
 		expect(first).toMatch(/TASK-4\s+In Progress\s+Queued/);
 		task(cwd, "edit", "TASK-1", "-s", "Done");
 		task(cwd, "edit", "TASK-4", "-s", "To Do");
-		const second = await waitForStatus(cwd, "Очередь пуста");
+		const second = await waitForStatus(cwd, "Queue is empty");
 		expect(second).not.toContain("TASK-");
 		task(cwd, "archive", "TASK-1");
 		task(cwd, "edit", "TASK-2", "-s", "Done");
@@ -334,4 +343,26 @@ exec "${Bun.which("backlog")}" "$@"
 	} finally {
 		worker.kill();
 	}
+}, 12000);
+
+test("status renders the same preview in the reader's locale without translating board columns", async () => {
+	const cwd = project();
+	writeFileSync(join(cwd, ".puk/puk.yml"), queueConfig);
+	task(cwd, "create", "Test", "-s", "In Progress");
+	const worker = start(cwd, "ru_RU.UTF-8");
+	try {
+		await waitForStatus(cwd, "TASK-1  In Progress  Queued");
+		const status = invoke(cwd, [puk, "status"], process.env.PATH, {
+			LC_ALL: "ru",
+		});
+		expect(status.code, status.err).toBe(0);
+		expect(status.out).toContain("Воркер запущен");
+		expect(status.out).toContain("TASK-1  In Progress  В очереди");
+	} finally {
+		worker.kill();
+		await worker.exited;
+	}
+	const log = await new Response(worker.stdout).text();
+	expect(log).toContain("Подключено к Backlog.md");
+	expect(log).toContain("В очереди: TASK-1 (In Progress)");
 }, 12000);

@@ -1,7 +1,14 @@
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync, rmdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { checked, puk, run, testProjects, waitForStatus } from "./project";
+import {
+	checked,
+	puk,
+	run,
+	testEnv,
+	testProjects,
+	waitForStatus,
+} from "./project";
 
 const { board } = testProjects();
 function project() {
@@ -77,7 +84,7 @@ esac
 		{ mode: 0o755 },
 	);
 	const env = {
-		...process.env,
+		...testEnv,
 		ORCA_CLI_COMMAND: cli,
 		PATH: `${join(cwd, ".puk")}:${process.env.PATH}`,
 	};
@@ -115,15 +122,16 @@ async function withWorker(
 
 test("worker distinguishes offline Orca, missing coordinator and access denial", () => {
 	const { cwd, env } = project();
-	for (const [FAILURE, hint] of [
-		["offline", "Запустите Orca"],
-		["session", "во встроенном терминале Orca"],
-		["inactive", "во встроенном терминале Orca"],
-		["denied", "доступ"],
+	for (const [LC_ALL, FAILURE, hint] of [
+		["en", "offline", "Start Orca"],
+		["ru", "offline", "Запустите Orca"],
+		["ru", "session", "во встроенном терминале Orca"],
+		["ru", "inactive", "во встроенном терминале Orca"],
+		["ru", "denied", "доступ"],
 	] as const) {
 		const result = Bun.spawnSync([puk, "worker", "start"], {
 			cwd,
-			env: { ...env, FAILURE },
+			env: { ...env, LC_ALL, FAILURE },
 			timeout: 3000,
 		});
 		expect(result.stderr.toString(), FAILURE).toContain(hint);
@@ -217,7 +225,7 @@ stages:
 	const prompt = join(cwd, ".puk/prompts/work.md");
 	writeFileSync(prompt, "Old {{task.id}}");
 	await withWorker(cwd, env, async () => {
-		await waitForStatus(cwd, "Очередь пуста");
+		await waitForStatus(cwd, "Queue is empty");
 		writeFileSync(prompt, template);
 		checked(cwd, "backlog", "task", "create", "Parent");
 		checked(
@@ -281,7 +289,7 @@ test("config validation explains why effort requires model", () => {
 		join(cwd, ".puk/puk.yml"),
 		"stages: {To Do: {agent: codex, effort: high, prompt: 'Check {{task.id}}'}}",
 	);
-	const result = Bun.spawnSync([puk, "init"], { cwd });
+	const result = Bun.spawnSync([puk, "init"], { cwd, env: testEnv });
 	expect(result.stderr.toString()).toMatch(/effort.*model/);
 	expect(result.exitCode).toBe(1);
 });
@@ -340,7 +348,7 @@ test("blank dispatch ID cannot confirm a running agent", () => {
 		env: { ...env, FAILURE: "incomplete" },
 		timeout: 1800,
 	});
-	expect(result.stderr.toString()).toContain("идентификаторы");
+	expect(result.stderr.toString()).toContain("launch IDs");
 	expect(result.exitCode).toBe(1);
 	expect(checked(cwd, puk, "status")).toContain("Worker: stopped");
 	const restart = Bun.spawnSync([puk, "worker", "start"], {
@@ -442,7 +450,7 @@ stages:
 			timeout: 3000,
 		});
 		expect(second.exitCode).toBe(1);
-		expect(second.stderr.toString()).toContain("уже работает");
+		expect(second.stderr.toString()).toContain("already running");
 		expect(launchCount(cwd)).toBe(1);
 		inbox(cwd, report("t-2", "d-3"));
 		const next = await waitForStatus(cwd, "Dispatch d-5");
@@ -606,7 +614,7 @@ test("invalid settings pause dispatch while reports continue, then a repaired pr
 	const log = await withWorker(cwd, env, async () => {
 		await waitForStatus(cwd, "Dispatch d-4");
 		writeFileSync(config, "stages: [");
-		const paused = await waitForStatus(cwd, "Выдача остановлена");
+		const paused = await waitForStatus(cwd, "Dispatch stopped");
 		expect(paused).toContain(".puk/puk.yml");
 		expect(paused).toContain("Concurrency: 2/2");
 
@@ -615,8 +623,8 @@ test("invalid settings pause dispatch while reports continue, then a repaired pr
 		expect(reported).toContain("Concurrency: 1/2");
 		expect(reported).toContain("Dispatch d-4");
 		writeFileSync(config, "stages: {In Progress: {agent: codex}}");
-		const invalid = await waitForStatus(cwd, "prompt или prompt_file");
-		expect(invalid).toContain("этап «In Progress»");
+		const invalid = await waitForStatus(cwd, "prompt or prompt_file");
+		expect(invalid).toContain("stage “In Progress”");
 		writeFileSync(
 			config,
 			`backlog_pull_interval: 1
@@ -631,7 +639,7 @@ stages:
 		checked(cwd, "backlog", "task", "create", "D", "-s", "In Progress");
 		writeFileSync(join(cwd, ".puk/prompts/work.md"), "Fix {{task.id}}");
 		const resumed = await waitForStatus(cwd, "Dispatch d-5");
-		expect(resumed).not.toContain("Выдача остановлена");
+		expect(resumed).not.toContain("Dispatch stopped");
 		expect(resumed).toContain("TASK-1  In Progress  Waiting");
 		expect(resumed).toMatch(/TASK-2.*Running.*Dispatch d-4/);
 		expect(resumed).not.toContain("TASK-3");
@@ -639,7 +647,7 @@ stages:
 		expect(readFileSync(join(cwd, "spec"), "utf8")).toBe("Fix TASK-4");
 		expect(launchCount(cwd)).toBe(3);
 	});
-	expect(log).toContain("Выдача возобновлена");
+	expect(log).toContain("Dispatch resumed");
 }, 22000);
 
 test("repairing YAML during a board read skips the task closed before recovery", async () => {
@@ -663,9 +671,9 @@ fi
 		{ mode: 0o755 },
 	);
 	await withWorker(cwd, env, async () => {
-		await waitForStatus(cwd, "Очередь пуста");
+		await waitForStatus(cwd, "Queue is empty");
 		writeFileSync(config, "stages: [");
-		await waitForStatus(cwd, "Выдача остановлена");
+		await waitForStatus(cwd, "Dispatch stopped");
 		for (const name of ["A", "B"])
 			checked(cwd, "backlog", "task", "create", name, "-s", "In Progress");
 		writeFileSync(join(cwd, "repaired.yml"), valid);
@@ -752,7 +760,7 @@ stages:
 		await waitForStatus(cwd, "Waiting for retry");
 		expect(existsSync(pending)).toBe(false);
 		checked(cwd, "backlog", "task", "edit", "TASK-1", "-s", "To Do");
-		await waitForStatus(cwd, "Очередь пуста");
+		await waitForStatus(cwd, "Queue is empty");
 	});
 	expect(log.match(/TASK-1.*succeeded.*Dispatch d-4/g)).toHaveLength(1);
 	checked(cwd, "backlog", "task", "edit", "TASK-1", "-s", "In Progress");
@@ -782,7 +790,7 @@ stages:
 		inbox(cwd, report("t-2", "d-3"));
 		await waitForStatus(cwd, "TASK-1  To Do  Waiting for retry");
 		checked(cwd, puk, "retry", "TASK-1");
-		await waitForStatus(cwd, "Выдача остановлена");
+		await waitForStatus(cwd, "Dispatch stopped");
 		checked(cwd, "backlog", "task", "edit", "TASK-1", "-s", "In Progress");
 		await waitForStatus(cwd, "TASK-1  In Progress  Queued");
 	});
@@ -809,7 +817,7 @@ exit 1`,
 	const log = await withWorker(cwd, env, async () => {
 		const status = await waitForStatus(
 			cwd,
-			"Orca не подтвердила идентификаторы",
+			"Orca did not confirm the launch IDs",
 		);
 		expect(status).toContain("Concurrency: 2/2");
 		expect(status).toContain("In Progress: 2/2");
@@ -880,7 +888,7 @@ test("a confirmed second agent keeps both slots when saving its dispatch fails",
 		timeout: 10000,
 	});
 	try {
-		const full = await waitForStatus(cwd, "Выдача остановлена");
+		const full = await waitForStatus(cwd, "Dispatch stopped");
 		expect(full).toContain("Concurrency: 2/2");
 		expect(full).toContain("In Progress: 2/2");
 		expect(full).toMatch(/TASK-2\s+In Progress\s+Running.*Dispatch d-4/);
@@ -920,7 +928,7 @@ test("the worker saves the last retry wait before exiting so only C starts on re
 		timeout: 10000,
 	});
 	try {
-		await waitForStatus(cwd, "Выдача остановлена");
+		await waitForStatus(cwd, "Dispatch stopped");
 		const status = await waitForStatus(cwd, "TASK-2  In Progress  Waiting");
 		expect(status).toContain("Concurrency: 0/2");
 		expect(status).toContain("TASK-1  In Progress  Waiting for retry");
@@ -970,7 +978,7 @@ test("a failed status snapshot stops dispatch but both agents can still report",
 		}
 		expect(JSON.parse(readFileSync(first, "utf8")).outcome).toBe("succeeded");
 		rmdirSync(join(cwd, temp));
-		const status = await waitForStatus(cwd, "Выдача остановлена");
+		const status = await waitForStatus(cwd, "Dispatch stopped");
 		expect(status).toContain("Concurrency: 1/2");
 		expect(status).toContain("In Progress: 1/2");
 		expect(status).toContain("TASK-1  In Progress  Waiting for retry");
@@ -1126,7 +1134,7 @@ stages:
 	expect(log).toMatch(/TASK-4\s+To Do\s+Running.*2\/2/);
 	expect(log.match(/To Do → Done/g)).toHaveLength(1);
 	expect(log).toContain(
-		"В очереди: TASK-1 (In Progress), TASK-4 (To Do), TASK-5 (To Do)",
+		"Queued: TASK-1 (In Progress), TASK-4 (To Do), TASK-5 (To Do)",
 	);
 }, 20000);
 
@@ -1248,7 +1256,7 @@ test("failed worker_done without a move frees capacity but waits for a new stage
 			expect(preview).toContain("Waiting for retry");
 			expect(preview).not.toContain("Queued");
 			checked(cwd, "backlog", "task", "edit", "TASK-1", "-s", "To Do");
-			await waitForStatus(cwd, "Очередь пуста");
+			await waitForStatus(cwd, "Queue is empty");
 		},
 		"--preview",
 	);
@@ -1257,7 +1265,7 @@ test("failed worker_done without a move frees capacity but waits for a new stage
 	await withWorker(cwd, env, async () => {
 		await waitForStatus(cwd, "Waiting for retry");
 		checked(cwd, "backlog", "task", "edit", "TASK-1", "-s", "To Do");
-		await waitForStatus(cwd, "Очередь пуста");
+		await waitForStatus(cwd, "Queue is empty");
 		checked(cwd, "backlog", "task", "edit", "TASK-1", "-s", "In Progress");
 		await waitForStatus(cwd, "Dispatch d-4");
 	});
@@ -1415,6 +1423,9 @@ test("retry of an unchanged subtask waits for dependencies and a free slot, then
 		inbox(cwd, report("t-2", "d-3"));
 		const busy = await waitForStatus(cwd, "Dispatch d-4");
 		expect(busy).toContain("TASK-1.1  In Progress  Waiting for retry");
+		const russian = run(cwd, [puk, "status"], env.PATH, { LC_ALL: "ru" });
+		expect(russian.out).toContain("TASK-1.1  In Progress  Ожидает повтора");
+		expect(russian.out).toContain("TASK-2  In Progress  Выполняется");
 		expect(run(cwd, [puk, "retry", "1.1"]).code).toBe(1);
 		expect(run(cwd, [puk, "retry", "TASK-2"]).code).toBe(1);
 		task("edit", "TASK-1.1", "--dep", "TASK-3");
@@ -1459,7 +1470,7 @@ fi
 	await withWorker(cwd, env, async () => {
 		const status = await waitForStatus(cwd, "Concurrency: 0/1");
 		const retry = run(cwd, [puk, "retry", "TASK-1"], env.PATH);
-		expect(retry.err).toContain("не на автоматическом этапе");
+		expect(retry.err).toContain("is not at an automatic stage");
 		expect(status).not.toContain("TASK-1");
 		expect(launchCount(cwd)).toBe(1);
 	});

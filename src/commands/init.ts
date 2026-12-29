@@ -14,6 +14,7 @@ import {
 	defaults,
 	readConfig,
 } from "../file-system/config";
+import { messages } from "../i18n";
 
 export function init() {
 	const statuses = readStatuses();
@@ -30,12 +31,10 @@ export function init() {
 		const automatic = statuses
 			.slice(0, -1)
 			.filter((name) => stages.get(name)?.human === false);
-		console.log(
-			`Настройки ${configPath} проверены. Автоматических этапов на доске: ${automatic.length}.`,
-		);
+		console.log(messages.checked(configPath, automatic.length));
 		return;
 	}
 	const stages = new Map(statuses.map((status) => [status, { human: true }]));
 	writeFileSync(configPath, stringify({ ...defaults, stages }), { flag: "wx" });
-	console.log(`Создан файл ${configPath}. Все этапы ручные.`);
+	console.log(messages.created(configPath));
 }
