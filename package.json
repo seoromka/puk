@@ -5,6 +5,7 @@
 	"type": "module",
 	"scripts": {
 		"build": "bun build --compile src/cli.ts --outfile dist/puk",
+		"build:release": "sh scripts/build-release.sh",
 		"typecheck": "tsc --noEmit",
 		"check": "biome check src package.json tsconfig.json"
 	},
