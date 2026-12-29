@@ -19,7 +19,7 @@ const { version } = JSON.parse(readFileSync("package.json", "utf8"));
 const targets = ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"];
 const packages = new Map();
 
-function inspect(name, entry) {
+function inspectAndSetLatest(name, entry, version) {
 	const file = `dist/npm/${name}-${version}.tgz`;
 	const tar = (...args) => execFileSync("tar", args, { encoding: "utf8" });
 	const files = tar("-tzf", file).trim().split("\n").sort();
@@ -34,7 +34,7 @@ function inspect(name, entry) {
 	return pkg;
 }
 
-const main = inspect("puk-cli", "bin/puk.cjs");
+const main = inspectAndSetLatest("puk-cli", "bin/puk.cjs", version);
 assert.deepEqual(main.bin, { puk: "bin/puk.cjs" });
 assert.deepEqual(
 	main.optionalDependencies,
@@ -42,22 +42,29 @@ assert.deepEqual(
 );
 for (const target of targets) {
 	const [os, cpu] = target.split("-");
-	const pkg = inspect(`puk-cli-${target}`, "bin/puk");
+	const pkg = inspectAndSetLatest(`puk-cli-${target}`, "bin/puk", version);
 	assert.deepEqual(pkg.os, [os]);
 	assert.deepEqual(pkg.cpu, [cpu]);
 	assert.deepEqual(pkg.libc, os === "linux" ? ["glibc"] : undefined);
 }
 
 // Serve only these local tarballs. npm itself chooses the optional dependency.
-async function install(prefix) {
+async function withRegistry(action, noStore = false) {
 	const registry = createServer(({ url }, res) => {
 		const [name, path] = url.slice(1).split("/");
 		const entry = packages.get(name);
 		if (!entry) return res.writeHead(404).end();
 		const { file, pkg } = entry;
+		if (path && entry.unavailable) return res.writeHead(503).end();
 		if (path) return createReadStream(file).pipe(res);
-		const dist = { tarball: `${origin}/${name}/package.tgz` };
+		const { version } = pkg;
+		const dist = { tarball: `${origin}/${name}/${version}.tgz` };
 		res.setHeader("Content-Type", "application/json");
+		const cache =
+			noStore && name === `puk-cli-${target}`
+				? "no-store"
+				: `public, max-age=${noStore ? 0 : 300}`;
+		res.setHeader("Cache-Control", cache);
 		res.end(
 			JSON.stringify({
 				name,
@@ -70,39 +77,159 @@ async function install(prefix) {
 	await once(registry, "listening");
 	const origin = `http://127.0.0.1:${registry.address().port}`;
 	try {
-		await promisify(execFile)(
-			"npm",
-			[
-				"install",
-				"-g",
-				"puk-cli",
-				"--prefix",
-				prefix,
-				"--cache",
-				join(prefix, "cache"),
-				"--registry",
-				origin,
-				"--no-audit",
-				"--no-fund",
-				"--fetch-retries=0",
-			],
-			{ cwd: prefix, env: { PATH: process.env.PATH, HOME: prefix } },
-		);
+		await action(origin);
+		return origin;
 	} finally {
 		registry.close();
 	}
 }
 
 const prefix = mkdtempSync(join(tmpdir(), "puk-npm-"));
-try {
-	await install(prefix);
-	const bin = join(prefix, "bin");
+const bin = join(prefix, "bin");
+const target = `${process.platform}-${process.arch}`;
+function npmOptions(origin) {
+	return {
+		cwd: prefix,
+		env: {
+			LC_ALL: "C",
+			HOME: prefix,
+			PATH: `${bin}:${process.env.PATH}`,
+			npm_config_prefix: prefix,
+			npm_config_cache: join(prefix, "cache"),
+			npm_config_registry: origin,
+			npm_config_audit: "false",
+			npm_config_fund: "false",
+			npm_config_fetch_retries: "0",
+		},
+	};
+}
+
+function testInstallFailures(options) {
+	const npm = join(bin, "npm");
+	for (const [install, error] of [
+		["echo EACCES >&2; exit 1", /npm install.*EACCES/],
+		["exit 0", /Could not verify puk 20.0.0/],
+	]) {
+		writeFileSync(
+			npm,
+			`#!/bin/sh
+case "$1" in
+	view) echo 20.0.0 ;;
+	prefix) pwd ;;
+	install) ${install} ;;
+	*) exit 1 ;;
+esac
+`,
+			{ mode: 0o755 },
+		);
+		const result = spawnSync("puk", ["update"], options);
+		assert.equal(result.status, 1);
+		assert.match(result.stderr, error);
+		assert.doesNotMatch(result.stdout, /Updated puk/);
+	}
+	rmSync(npm);
+}
+
+// Pass a second, newer version packed in dist/npm to exercise a real upgrade.
+async function testUpgrade(origin, next, json = true) {
+	const paths = [
+		".puk/puk.yml",
+		".puk/prompts/code.md",
+		".puk/state/TASK-1.json",
+	].map((file) => join(prefix, file));
+	writeFileSync(paths[1], "Implement {{task.id}}");
+	writeFileSync(paths[2], '{"taskId":"TASK-1","runsByStage":{"Coding":1}}');
+	const snapshot = () => paths.map((file) => readFileSync(file, "utf8"));
+	const before = snapshot();
+	const original = new Map(packages);
+	const options = npmOptions(origin);
+	const puk = async (...args) =>
+		(await promisify(execFile)("puk", args, options)).stdout;
+	assert.match(await puk("upgrade"), /No update needed/);
+	inspectAndSetLatest("puk-cli", "bin/puk.cjs", next);
+	inspectAndSetLatest(`puk-cli-${target}`, "bin/puk", next);
+	options.env.npm_config_json = String(json);
+	const check = await puk("update", "--check");
+	assert.ok(check.includes(version) && check.includes(next));
+	// An unrelated executable can even report the requested version.
+	writeFileSync(join(prefix, "puk"), `#!/bin/sh\necho ${next}\n`, {
+		mode: 0o755,
+	});
+	await assert.rejects(
+		promisify(execFile)(join(bin, "puk"), ["update"], {
+			...options,
+			env: { ...options.env, PATH: `${prefix}:${options.env.PATH}` },
+		}),
+		/type -a puk/,
+	);
+	assert.equal(await puk("--version"), `${version}\n`);
+	const platform = packages.get(`puk-cli-${target}`);
+	platform.unavailable = true;
+	await assert.rejects(puk("update"), (error) => {
+		assert.equal(error.code, 1);
+		assert.match(error.stderr, /^puk: Cannot run /);
+		assert.ok(error.stderr.includes(platform.pkg.name), error.stderr);
+		assert.ok(
+			error.stderr.includes(
+				`npm install -g puk-cli@${next} --include=optional`,
+			),
+			error.stderr,
+		);
+		assert.doesNotMatch(error.stdout, /Updated puk/);
+		return true;
+	});
+	assert.equal(await puk("--version"), `${version}\n`);
+	assert.deepEqual(snapshot(), before);
+	platform.unavailable = false;
+	// Fail only the global version check after the staged copy has passed.
+	const failCheck = join(prefix, "fail-check.cjs");
+	writeFileSync(
+		failCheck,
+		`if (process.argv[2] === "--version" &&
+			require("node:fs").realpathSync(process.argv[1]) ===
+			require("node:fs").realpathSync(process.env.npm_config_prefix + "/bin/puk")) {
+			console.error("global version check failed");
+			process.exit(1);
+		}`,
+	);
+	await assert.rejects(
+		promisify(execFile)("puk", ["upgrade"], {
+			...options,
+			env: { ...options.env, NODE_OPTIONS: `--require="${failCheck}"` },
+		}),
+		/global version check failed/,
+	);
+	assert.equal(await puk("--version"), `${version}\n`);
+	assert.ok((await puk("upgrade")).includes(`Updated puk to ${next}`));
+	assert.equal(await puk("--version"), `${next}\n`);
+	assert.match(await puk("update"), /No update needed/);
+	for (const [name, entry] of original) packages.set(name, entry);
+	assert.match(await puk("upgrade"), /No update needed/);
+	assert.equal(await puk("--version"), `${next}\n`);
+	assert.deepEqual(snapshot(), before);
+	console.log(`${target} puk ${version} -> ${next} OK`);
+}
+
+const modules = join(prefix, "lib/node_modules/puk-cli/node_modules");
+const isolatedOptions = {
+	cwd: prefix,
+	env: { PATH: bin, LC_ALL: "C" },
+	encoding: "utf8",
+	timeout: 10000,
+};
+async function installCurrent(origin) {
+	await promisify(execFile)(
+		"npm",
+		["install", "-g", "puk-cli"],
+		npmOptions(origin),
+	);
+}
+
+async function testInstall(origin) {
+	await installCurrent(origin);
 	symlinkSync(process.execPath, join(bin, "node"));
-	const env = { PATH: bin, LC_ALL: "C" };
-	const options = { cwd: prefix, env, encoding: "utf8", timeout: 10000 };
+	const options = isolatedOptions;
 	const puk = (...args) => execFileSync("puk", args, options);
-	const modules = join(prefix, "lib/node_modules/puk-cli/node_modules");
-	const target = `${process.platform}-${process.arch}`;
 	assert.deepEqual(
 		readdirSync(modules).filter((name) => name.startsWith("puk-cli-")),
 		[`puk-cli-${target}`],
@@ -141,7 +268,26 @@ esac
 	});
 	assert.match((await worker).stdout, /Connected to Backlog.md/);
 	assert.match(puk("status"), /Worker: stopped/);
+	testInstallFailures(options);
+	if (process.argv[2]) await testUpgrade(origin, process.argv[2]);
+}
 
+try {
+	const offlineRegistry = await withRegistry(testInstall);
+	const offline = spawnSync(
+		"puk",
+		["upgrade", "--check"],
+		npmOptions(offlineRegistry),
+	);
+	assert.equal(offline.status, 1);
+	assert.match(offline.stderr.toString(), /ECONNREFUSED/);
+	if (process.argv[2]) {
+		// A second registry starts with a cold cache and uncacheable platform metadata.
+		await withRegistry(async (origin) => {
+			await installCurrent(origin);
+			await testUpgrade(origin, process.argv[2], false);
+		}, true);
+	}
 	const unsupported = spawnSync(
 		"node",
 		[
@@ -149,12 +295,12 @@ esac
 			'Object.defineProperty(process, "arch", { value: "ia32" }); require(process.argv[1])',
 			join(bin, "puk"),
 		],
-		options,
+		isolatedOptions,
 	);
 	assert.equal(unsupported.status, 1);
 	assert.match(unsupported.stderr, /Unsupported.*ia32.*glibc/);
 	rmSync(join(modules, `puk-cli-${target}`, "bin/puk"));
-	const missing = spawnSync("puk", ["--version"], options);
+	const missing = spawnSync("puk", ["--version"], isolatedOptions);
 	assert.equal(missing.status, 1);
 	assert.ok(missing.stderr.includes(`puk-cli-${target}`));
 	assert.match(missing.stderr, /npm install -g puk-cli.*--include=optional/);

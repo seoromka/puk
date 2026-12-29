@@ -1,5 +1,22 @@
 export const en = {
 	version: "Show the puk version",
+	upgrade: "Update the global npm installation of puk",
+	check: "Check for updates without installing",
+	versions: (current: string, latest: string) =>
+		`Installed: ${current}\nAvailable: ${latest}`,
+	available: "Update available.",
+	wrongPath:
+		"The running copy, PATH and npm prefix -g must point to the same installation. Check type -a puk and npm prefix -g.",
+	updated: (version: string) => `Updated puk to ${version}.`,
+	verifyFailed: (version: string) =>
+		`Could not verify puk ${version}. Check type -a puk and puk --version.`,
+	upToDate: "No update needed.",
+	npmMissing: "Install Node.js and npm and make sure npm is on PATH.",
+	npmFailed: (command: string, detail: string) =>
+		`npm ${command} failed: ${detail}`,
+	invalidLatest: "npm did not return a stable version for puk-cli@latest.",
+	manualInstall:
+		"This copy is not managed by npm. Run type -a puk, move the manual copy out of PATH, then run npm install -g puk-cli and puk --version.",
 	description: "Run Orca agents based on Backlog.md task statuses",
 	init: "Set up the project in .puk/",
 	status: "Show the worker status and queue",

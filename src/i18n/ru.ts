@@ -2,6 +2,22 @@ import type { en } from "./en";
 
 export const ru: typeof en = {
 	version: "Показать версию puk",
+	upgrade: "Обновить глобальную установку puk через npm",
+	check: "Проверить обновления без установки",
+	versions: (current, latest) =>
+		`Установленная версия: ${current}\nДоступная версия: ${latest}`,
+	available: "Доступно обновление.",
+	wrongPath:
+		"Запущенная копия, PATH и глобальный префикс npm указывают на разные установки. Проверьте type -a puk и npm prefix -g.",
+	updated: (version) => `puk обновлён до ${version}.`,
+	verifyFailed: (version) =>
+		`Не удалось подтвердить установку puk ${version}. Проверьте type -a puk и puk --version.`,
+	upToDate: "Обновление не требуется.",
+	npmMissing: "Установите Node.js и npm и проверьте доступность npm в PATH.",
+	npmFailed: (command, detail) => `Ошибка npm ${command}: ${detail}`,
+	invalidLatest: "npm не вернул стабильную версию puk-cli@latest.",
+	manualInstall:
+		"Эта копия установлена вручную. Выполните type -a puk, уберите ручную копию из PATH, затем выполните npm install -g puk-cli и puk --version.",
 	description: "Запуск агентов Orca по статусам задач Backlog.md",
 	init: "Подготовить настройки проекта в .puk/",
 	status: "Показать состояние воркера и очередь",
