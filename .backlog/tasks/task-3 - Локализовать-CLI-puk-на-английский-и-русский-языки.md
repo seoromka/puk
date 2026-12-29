@@ -1,12 +1,12 @@
 ---
 id: TASK-3
 title: Локализовать CLI puk на английский и русский языки
-status: Human Review
+status: Done
 assignee: []
 created_date: '2026-12-29T11:10:46Z'
-updated_date: '2026-12-29T12:11:30Z'
+updated_date: '2026-12-29T12:26:51Z'
 field_updated_at:
-  status: '2026-12-29T12:11:30.138Z'
+  status: '2026-12-29T12:26:51.971Z'
   content: '2026-12-29T12:11:30.138Z'
 labels: []
 dependencies: []
@@ -53,6 +53,9 @@ workflow_history:
   - at: '2026-12-29T12:11:30Z'
     from: Review
     status: Human Review
+  - at: '2026-12-29T12:26:51Z'
+    from: Human Review
+    status: Done
 ---
 
 ## Description

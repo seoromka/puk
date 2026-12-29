@@ -1,12 +1,12 @@
 ---
 id: TASK-2.3
 title: Собрать бинарники puk для macOS и Linux
-status: Human Review
+status: Done
 assignee: []
 created_date: '2026-12-29T11:10:17Z'
-updated_date: '2026-12-29T12:38:39Z'
+updated_date: '2026-12-29T12:40:38Z'
 field_updated_at:
-  status: '2026-12-29T12:38:39.475Z'
+  status: '2026-12-29T12:40:38.266Z'
   content: '2026-12-29T12:38:39.475Z'
 labels: []
 dependencies:
@@ -36,6 +36,9 @@ workflow_history:
   - at: '2026-12-29T12:38:39Z'
     from: Review
     status: Human Review
+  - at: '2026-12-29T12:40:38Z'
+    from: Human Review
+    status: Done
 ---
 
 ## Description

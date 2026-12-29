@@ -1,12 +1,12 @@
 ---
 id: TASK-2.9
 title: Оформить GitHub и руководства на английском и русском
-status: Human Review
+status: Done
 assignee: []
 created_date: '2026-12-29T11:10:46Z'
-updated_date: '2026-12-29T13:51:22Z'
+updated_date: '2026-12-29T14:26:26Z'
 field_updated_at:
-  status: '2026-12-29T13:51:22.448Z'
+  status: '2026-12-29T14:26:26.409Z'
   content: '2026-12-29T13:51:22.448Z'
 labels: []
 dependencies:
@@ -19,7 +19,7 @@ modified_files:
   - CONTRIBUTING.md
 parent_task_id: TASK-2
 type: docs
-ordinal: 20000
+ordinal: 23000
 workflow_history:
   - at: '2026-12-29T11:10:46Z'
     status: To Do
@@ -42,6 +42,9 @@ workflow_history:
   - at: '2026-12-29T13:51:22Z'
     from: Review
     status: Human Review
+  - at: '2026-12-29T14:26:26Z'
+    from: Human Review
+    status: Done
 ---
 
 ## Description

@@ -1,12 +1,12 @@
 ---
 id: TASK-2.2
 title: Добавить версию puk и команду puk --version
-status: Human Review
+status: Done
 assignee: []
 created_date: '2026-12-29T11:10:16Z'
-updated_date: '2026-12-29T11:57:36Z'
+updated_date: '2026-12-29T12:26:51Z'
 field_updated_at:
-  status: '2026-12-29T11:57:36.088Z'
+  status: '2026-12-29T12:26:51.654Z'
   content: '2026-12-29T11:57:36.088Z'
 labels: []
 dependencies: []
@@ -35,6 +35,9 @@ workflow_history:
   - at: '2026-12-29T11:57:36Z'
     from: Review
     status: Human Review
+  - at: '2026-12-29T12:26:51Z'
+    from: Human Review
+    status: Done
 ---
 
 ## Description

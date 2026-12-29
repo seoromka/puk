@@ -1,12 +1,12 @@
 ---
 id: TASK-2.4
 title: Устанавливать puk глобально через npm install -g puk-cli
-status: Human Review
+status: Done
 assignee: []
 created_date: '2026-12-29T11:10:17Z'
-updated_date: '2026-12-29T13:49:50Z'
+updated_date: '2026-12-29T14:26:27Z'
 field_updated_at:
-  status: '2026-12-29T13:49:50.971Z'
+  status: '2026-12-29T14:26:27.860Z'
   content: '2026-12-29T13:49:50.971Z'
 labels: []
 dependencies:
@@ -24,7 +24,7 @@ modified_files:
   - src/test/orca.test.ts
 parent_task_id: TASK-2
 type: feature
-ordinal: 15000
+ordinal: 24000
 workflow_history:
   - at: '2026-12-29T11:10:17Z'
     status: To Do
@@ -41,6 +41,9 @@ workflow_history:
   - at: '2026-12-29T13:49:50Z'
     from: Review
     status: Human Review
+  - at: '2026-12-29T14:26:27Z'
+    from: Human Review
+    status: Done
 ---
 
 ## Description
