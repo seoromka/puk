@@ -1,165 +1,162 @@
 # puk
 
-CLI для запуска агентов Orca по статусам задач Backlog.md. По умолчанию работает один агент, остальные задачи ждут в очереди.
+[![npm](https://img.shields.io/npm/v/puk-cli)](https://www.npmjs.com/package/puk-cli)
+[![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/seoromka/puk/ci.yml?branch=main&label=CI)](https://github.com/seoromka/puk/actions)
 
-Справка и сообщения `puk` доступны на русском и английском. Язык определяет первая непустая переменная из `LC_ALL`, `LC_MESSAGES`, `LANG`. Если они пусты, используется системная локаль. Для других языков выбран английский. Команды, флаги, настройки и статусы доски одинаковы в обеих локалях. В примерах ниже вывод приведён на английском. Для разовой смены языка выполните `LC_ALL=ru_RU.UTF-8 puk --help` или `LC_ALL=en_US.UTF-8 puk --help`.
+English · [Русский](README.ru.md) · [Contributing](CONTRIBUTING.md)
 
-## Локальная установка
+**puk — AI agent orchestration for Backlog.md and Orca.**
 
-Для первой установки и каждого обновления выполните в корне репозитория
+Move a [Backlog.md](https://github.com/MrLesk/Backlog.md) task to **Planning**. A local puk worker starts an Orca agent to plan the change, another to implement it and a third to check it. You decide what to ship at **Review**. Each agent reads the previous agent’s notes on the task.
 
-```sh
-make install
-```
+Run one worker per project. There is no separate server. Agents share your working tree, including uncommitted changes. The default limit is one agent at a time.
 
-Команда устанавливает зависимости, пересобирает `puk` и заменяет `$HOME/.local/bin/puk`. Если `bun` отсутствует в `PATH`, для сборки используется `npx -y bun@1.5.0`. Проверено на macOS arm64.
+## Install
 
-**При первом обновлении с версии без восстановления запусков** проверьте `puk status` до остановки старого воркера. Дождитесь, пока все строки `Starting` сменятся на `Running` с номером Dispatch. Если прервать старый воркер во время запуска, Orca может принять запрос, а локальная запись не сохранится. Если это уже произошло, перед перезапуском проверьте в Orca, какие агенты работают, и восстановите недостающие записи.
+For the first public release, use macOS (Apple Silicon or Intel) or Linux with glibc (arm64 or x64). Windows and musl builds are outside this release.
 
-Чтобы применить обновление, остановите воркер через `Ctrl+C` и снова выполните `puk worker start` в его проекте. Дожидаться завершения агентов не требуется.
-
-Добавьте `$HOME/.local/bin` в `PATH`, если его там ещё нет. Собранный файл работает без отдельной установки Bun. Для инициализации в `PATH` нужна команда `backlog` с поддержкой `statistics --section summary --json`. Проверено с Backlog.md 2.1.1.
-
-## В проекте с Backlog.md
-
-Из корня проекта запустите
+- **Before publication**, clone this repository and run `make install` at its root. Add `$HOME/.local/bin` to `PATH` and check `puk --version`. See [local development](CONTRIBUTING.md#local-development) for build requirements.
+- **Once published**, install with Node.js and npm. Keep optional dependencies enabled so npm can select the native binary. You won’t need Bun or a checkout.
 
 ```sh
-puk --help
-puk init
+npm install -g puk-cli
+puk --version
 ```
 
-В `.puk/puk.yml` появятся все статусы доски с `human: true`, интервал опроса 5 секунд и лимит в одну задачу. Храните настройки, `.puk/.gitignore` и тексты из `.puk/prompts/` в Git. Правило `/state/` исключает локальные данные запусков.
+Without npm, download the matching archive and `checksums.txt` from the same [GitHub release](https://github.com/seoromka/puk/releases). Choose `puk-darwin-arm64.tar.gz`, `puk-darwin-x64.tar.gz`, `puk-linux-arm64.tar.gz` or `puk-linux-x64.tar.gz`. Compare its SHA-256 with the listed value before extracting `puk` into a directory on `PATH`.
 
-Повторный `puk init` проверяет существующий YAML и читает промпты, сохраняя настройки и список этапов. При ошибке команда показывает причину и завершается с ненулевым кодом.
+Install Backlog.md separately (`npm install -g backlog.md`). Check that `backlog statistics --section summary --json` works in your project. The example uses Backlog.md 2.1.1. For live runs you also need Orca, its CLI on `PATH` and a configured agent such as `codex`. You can preview the queue without Orca.
 
-## Полный пример `.puk/puk.yml`
+## Try one task
 
-В примере используются статусы доски самого puk. Человек выбирает задачу в `To Do` и переводит её в `Into Work`. Первый агент переводит карточку в `In Progress`, второй выполняет задачу и передаёт её в `Review`. После проверки человек переводит карточку в `Done` или возвращает в `In Progress` с замечаниями.
+### 1. Set up the board
 
-Скопируйте конфиг в `.puk/puk.yml`. Названия в `stages` должны точно совпадать со статусами вашей доски.
+Use an existing project or run `backlog init` in a new project directory. For this example, set the following line in the **new** board’s `backlog/config.yml` (or `.backlog/config.yml`). On an existing board, adapt the stage names and prompts below to your columns.
 
 ```yaml
-backlog_pull_interval: 5  # Интервал опроса доски в секундах
-concurrency: 1            # Лимит одновременных задач в проекте
+statuses: ["To Do", "Planning", "Development", "Code Review", "Review", "Done"]
+```
 
+```mermaid
+flowchart LR
+    T[To Do] -->|human| P[Planning]
+    P -->|agent| D[Development]
+    D -->|agent| C[Code Review]
+    C -->|approved| R[Review]
+    C -->|changes| D
+    R -->|human requests changes| D
+    R -->|human accepts| F[Done]
+```
+
+Run `puk init` at the project root. It creates `.puk/puk.yml` with every stage set to manual. Keep the configuration, `.puk/.gitignore` and any prompt files in Git. The generated ignore rule keeps `.puk/state/` local.
+
+### 2. Give each automatic stage a prompt
+
+Copy this example into `.puk/puk.yml`. Change `codex` if you use another Orca agent. The person or agent doing the work moves the card. Sending a report alone leaves the status unchanged.
+
+```yaml
+backlog_pull_interval: 5
+concurrency: 1
 stages:
   To Do:
     human: true
-
-  Into Work:
+  Planning:
     human: false
     agent: codex
     prompt: |
-      Прочитай задачу {{task.id}} в Backlog.md.
-      Переведи её в In Progress и отправь worker_done в Orca.
-
-  In Progress:
+      Read {{task.id}} with backlog task view. Check scope and acceptance criteria.
+      Use backlog task edit to save an Implementation Plan and move the task to Development.
+      If blocked, record the reason in Implementation Notes and keep the status.
+      Send worker_done in Orca. Do not commit.
+  Development:
     human: false
     agent: codex
-    model: gpt-6.3-astra
-    effort: high
-    concurrency: 1        # Лимит одновременных задач на этапе
-    max_runs: 5           # Лимит запусков этого этапа для одной задачи
-    prompt_file: prompts/coding.md
-
+    max_runs: 5
+    prompt: |
+      Read {{task.id}}, its plan and the latest Implementation Notes in Backlog.md.
+      Implement the task or address the requested changes. Run the relevant tests.
+      Use backlog task edit to append results to Implementation Notes and move the task to Code Review.
+      If blocked, record the reason instead and keep the status.
+      Send worker_done in Orca. Do not commit.
+  Code Review:
+    human: false
+    agent: codex
+    prompt: |
+      Check the changes for {{task.id}} against the acceptance criteria and test results.
+      Use backlog task edit to append findings to Implementation Notes.
+      Move the task to Development for fixes or to Review for human approval.
+      If blocked, record the reason and keep the status.
+      Send worker_done in Orca. Do not commit.
   Review:
     human: true
-
   Done:
     human: true
 ```
 
-Создайте файл `.puk/prompts/coding.md`. Путь в `prompt_file` отсчитывается от каталога `.puk/`.
+Run `puk init` again. It validates the existing configuration without overwriting it. Expect **3 automatic stages**. If the count differs, compare the stage names with `backlog config list`. The last column is always final.
 
-```text
-Прочитай задачу {{task.id}} в Backlog.md и замечания в Implementation Notes.
-Выполни задачу и запусти тесты. Не делай коммитов.
-Запиши результат и проверки в Implementation Notes.
-Если задача выполнена, переведи её в Review.
-Если работа заблокирована, опиши причину и оставь текущий статус.
-Отправь worker_done в Orca.
-```
+### 3. Preview the queue
 
-- Для ручного этапа достаточно `human: true`. Для автоматического укажите `agent` и ровно одно из полей `prompt` или `prompt_file`. В обоих вариантах `{{task.id}}` заменяется полным номером задачи, например `TASK-1.5`.
-- Замените `model` на доступную вам модель или удалите `model` и `effort`, чтобы использовать настройки агента в Orca. Для `effort` обязательно указывать `model`.
-- В примере `concurrency: 1` на уровне проекта оставляет одно место на все этапы. Параметр `max_runs: 5` разрешает для каждой задачи один запуск на этапе `In Progress` и ещё четыре возврата на него. Без `max_runs` число запусков на этапе не ограничено.
-
-Проверьте оба файла командой `puk init`. Для этой доски она должна показать два автоматических этапа.
-
-## Просмотр очереди
-
-Для просмотра без подключения к Orca и запуска агентов выполните `puk worker start --preview`. Во втором терминале в том же каталоге выполните `puk status`. Пример вывода
-
-```text
-Worker: running
-Concurrency: 0/1
-TASK-12  Code Review  Queued
-TASK-8  Coding  Queued
-```
-
-Для предварительного просмотра достаточно указать `human: false` у нужного статуса в `.puk/puk.yml`. Для полной проверки настроек через `puk init` укажите также `agent` и один из параметров `prompt` или `prompt_file`.
-
-Воркер читает доску сразу и затем каждые `backlog_pull_interval` секунд (по умолчанию 5). В очереди видны только автоматические этапы с завершёнными зависимостями. Последняя колонка доски считается конечной и в очередь не попадает. Сначала идут более поздние этапы, внутри них — высокий, средний, низкий приоритет и карточки без приоритета. При равном приоритете сохраняется порядок доски.
-
-Для остановки нажмите `Ctrl+C`. Одновременно можно запустить по одному воркеру в каждом проекте. Снимок очереди хранится локально в `.puk/state/worker/`.
-
-## Изменение настроек во время работы
-
-При каждом обновлении очереди воркер перечитывает `.puk/puk.yml` и файлы промптов, в том числе в режиме `--preview`. Новый интервал действует со следующего опроса. Изменения этапов, параметров агента, промптов и лимитов параллельности применяются к следующим запускам. Если уменьшить лимит, уже запущенные агенты закончат работу с прежними инструкциями и до отчёта продолжат занимать места.
-
-При ошибке в настройках или недоступном промпте воркер приостанавливает выдачу и показывает причину в терминале и в `puk status`. Он продолжает принимать отчёты и обновлять очередь по последним корректным настройкам. Исправьте файл. При следующем успешном чтении воркер сам возобновит выдачу по актуальной доске.
-
-## Запуск агента
-
-Для первого запуска с конфигом из примера переведите одну тестовую задачу в `Into Work`. Убедитесь через `puk status` в режиме предпросмотра, что в очереди только она.
-
-Остановите предпросмотр. В терминале Orca в рабочем пространстве этого проекта выполните `puk worker start`. Воркер проверит доступ и сессию. Первая подходящая карточка сразу уйдёт агенту в новой сессии текущего рабочего пространства. Orca создаст Run при необходимости. Проверить текущий этап, исполнителя, время работы и Dispatch можно через `puk status`.
-
-## Завершение этапа
-
-Воркер читает историю сообщений координатора в Orca и ждёт `worker_done` с идентификаторами текущих Run, Task и Dispatch. Ранний перевод карточки или ответ в чате сохраняет место за агентом. После отчёта с результатом `succeeded` или `failed` воркер записывает исход и длительность в `.puk/state/<номер задачи>.json` и показывает переход в журнале. Закрывать чат не требуется.
-
-Длительность считается до времени отправки отчёта, в том числе после простоя воркера. Если время отправки неизвестно, знак `~` перед длительностью означает оценку до момента чтения отчёта.
-
-Статус меняет исполнитель этапа. Воркер перечитывает доску и действует по текущему статусу.
-
-- На автоматическом этапе задача снова участвует в отборе. Каждую попытку получает новая сессия в том же рабочем пространстве. Чтобы передать замечания при возврате с ревью, попросите агента записать их в Implementation Notes перед сменой статуса.
-- На ручном этапе карточка ждёт человека, а место доступно следующей задаче.
-- Если агент оставил статус прежним, журнал и `puk status` показывают `Waiting for retry`. При возврате на этап с исчерпанным лимитом они показывают `Max runs reached`. В обоих случаях воркер ждёт ручного повтора.
-
-Для пробного запуска оставьте начальную колонку ручной и переведите на автоматический этап только одну карточку. Агенты работают с общими незакоммиченными изменениями.
-
-## Остановка и восстановление
-
-Нажмите `Ctrl+C`, чтобы прекратить выдачу. Если воркер уже отправил запрос на запуск, он дождётся ответа Orca и сохранит идентификаторы. Агенты продолжат работу. Пока воркер выключен, `puk status` показывает `Worker: stopped`.
-
-Снова выполните `puk worker start` в том же проекте. Перед новой выдачей воркер проверит отчёты сохранённых запусков, сверит оставшихся агентов с Orca и перечитает доску. Отчёт за время простоя учитывается один раз. До отчёта карточка занимает место в проекте и на исходном этапе, даже если на доске её уже переместили.
-
-Если Orca не подтверждает активность конкретного агента, `puk status` покажет `Unconfirmed`, номер Dispatch и причину. Воркер сохраняет оба места за этим запуском и повторяет проверку при каждом опросе. Если недоступна сама история отчётов или повреждена запись запуска, воркер остановится с ошибкой. Восстановите доступ или исправную запись и повторите запуск.
-
-Тайм-аут возможен даже после принятия запроса. Если Orca вернула Run, Task и Dispatch, воркер показывает `Unconfirmed`, резервирует оба места и проверяет запуск при следующих опросах. После подтверждения активности появится `Running`. Точный `worker_done` принимается и без такого подтверждения, в том числе после перезапуска.
-
-Если ответ потерян или идентификаторов недостаточно, при следующем старте воркер укажет на файл `.puk/state/worker/<номер задачи>.pending` и покажет доступные идентификаторы. Проверьте запуск в Orca. Удалять эту отметку вручную безопасно только после подтверждения, что агент не был запущен. Для работающего агента восстановите запись с полями попытки из `.pending` (включая `attemptId` и `startedAt`), его Run, Task, Dispatch и счётчиками этапов с учётом этого запуска. Если для одной попытки хотя бы один из известных Run, Task или Dispatch расходится с JSON, воркер сохранит отметку и остановит выдачу до исправления записи.
-
-## Повторный запуск
-
-Чтобы разрешить одну следующую попытку на текущем этапе, укажите полный номер карточки.
+Move one unblocked test task to **Planning**. For a fresh board, create one with a small, verifiable change.
 
 ```sh
-puk retry TASK-1.6
+backlog task create "Add a one-line project description to README.md" -s Planning
+puk worker start --preview
 ```
 
-Команда сохраняет разрешение до запуска. При следующем опросе воркер учитывает зависимости, порядок очереди и оба лимита параллельности. Карточка остаётся в текущем статусе. Для уже работающего агента повтор недоступен.
+In a second terminal at the same project root, run `puk status`. Expect one row like `TASK-1  Planning  Queued` and zero occupied slots. No agent starts in preview. If other tasks appear, move them to manual stages before going live. Stop preview with **Ctrl+C**.
 
-Число подтверждённых запусков на каждом этапе сохраняется в локальном файле задачи и не сбрасывается при повторе или перезапуске воркера. Если после ручного повтора карточка снова вернётся на этап с исчерпанным лимитом, потребуется ещё один `puk retry`. В пределах лимита возврат с другого этапа происходит автоматически.
+### 4. Start the worker in Orca
 
-## Проверки
+Open this project in Orca. In its integrated terminal, run the following from the project root.
 
 ```sh
-bun run typecheck
-bun run check
-bun test
+puk worker start
 ```
 
-Тесты собирают исполняемый файл и вызывают его на временных досках. Нужны команды `git` и `backlog`. Сессия Orca не требуется.
+The worker checks the Orca session and reads the board immediately. With an empty queue you can verify both connections before moving a task to **Planning**. With a queued task it starts a new agent session right away. Run `puk status` in the other terminal to see the stage, agent, elapsed time and Dispatch ID.
+
+At **Review**, inspect the changes and notes. Move the card to **Done** to accept it, or add feedback to Implementation Notes and return it to **Development**.
+
+## How the queue works
+
+- The worker polls every five seconds in this example. Dependencies must reach the final column. Later stages go first, then higher priority, then board order.
+- Use exactly one of `prompt` and `prompt_file` per automatic stage. For example, `prompt_file: prompts/develop.md` loads `.puk/prompts/develop.md`. Both forms expand `{{task.id}}` to the full ID. Omit `model` and `effort` for Orca defaults. Setting `effort` requires `model`.
+- Project and optional stage `concurrency` limits apply together. On each poll the worker reloads configuration and prompts for future runs. Invalid settings pause dispatch until fixed. Active agents keep their instructions and slots.
+- A matching Orca `worker_done` for the Run, Task and Dispatch releases the slot, even on failure. Moving the card early or closing the chat cannot replace the report. The next run follows the board status.
+- **Waiting for retry** means the agent reported without changing status. **Max runs reached** means the per-task stage limit was used up. Here `max_runs: 5` allows the first development run and four returns. The default is unlimited. After resolving the issue, run `puk retry TASK-1` with the full ID to allow one more attempt through the normal queue. This preserves the counters and status.
+
+## Stop and recover
+
+Press **Ctrl+C** to stop dispatch. The worker waits for any outstanding launch receipt. Agents keep working. Restart in the same project with `puk worker start`. Before dispatching, puk checks saved reports and reconciles active agents. A run marked **Unconfirmed** still occupies its slots while the worker checks Orca again.
+
+If the worker stops on a `.puk/state/worker/<task-id>.pending` file, check the launch in Orca first. Remove the marker only if the agent never started. For an accepted launch, restore the task’s run record in `.puk/state/<task-id>.json` with the matching attempt ID, start time, Run, Task, Dispatch and stage counts including that attempt. Conflicting IDs, damaged state or unavailable report history must be resolved before restarting. Keep a backup of the state before any repair.
+
+## Switch from make install to npm
+
+Run `type -a puk` before and after `npm install -g puk-cli`. If the old `~/.local/bin/puk` takes precedence, move that confirmed manual copy aside or put npm’s bin directory first on `PATH`. If both installations target the same file, move the manual copy aside **before** installing. Open a new shell and verify the first path and version.
+
+```sh
+type -a puk
+puk --version
+```
+
+## Update, roll back or uninstall
+
+The following commands target the published npm release. Check `puk --help` for availability in development builds.
+
+| Command | Effect |
+| --- | --- |
+| `puk upgrade --check` | Query npm now and compare installed and available versions without installing. |
+| `puk upgrade` or `puk update` | Install and verify a newer stable `latest` globally without prompting. Manual copies stay in place. |
+| `npm install -g puk-cli@0.1.0` | Pin a published version, for example to roll back. Verify with `puk --version`. |
+| `npm uninstall -g puk-cli` | Remove the global npm installation after stopping your workers. |
+
+In the release workflow, worker startup and `puk status` check npm in the background at most once per user per 24 hours across projects. Network errors are silent. Updates require an explicit command.
+
+For manual installs, replace the binary from a verified archive or rerun `make install` from the desired checkout. To uninstall, remove only that binary after confirming its location with `type -a puk`. Project configuration, prompts and run state stay in `.puk/`.
+
+**Restart each worker after changing versions.** A running worker keeps its original version. Compare `puk --version` with the worker version in `puk status` when available. Stop with **Ctrl+C**, then restart in the same project and mode, including `--preview` if applicable. When migrating from a build without launch recovery, wait for every **Starting** row to show **Running** and a Dispatch ID before stopping.
+
+The CLI chooses Russian for a Russian locale and English otherwise. It checks `LC_ALL`, `LC_MESSAGES`, `LANG`, then the system locale. Try `LC_ALL=ru_RU.UTF-8 puk --help`. Commands, flags and board names stay the same.
