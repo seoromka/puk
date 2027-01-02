@@ -602,8 +602,9 @@ test("recovery measures elapsed time at worker_done and labels missing timestamp
 	const log = await withWorker(cwd, env, async () => {
 		await waitForStatus(cwd, "Dispatch d-5");
 	});
-	expect(log).toMatch(/TASK-1.*succeeded {2}12s .*Dispatch d-3/);
-	expect(log).toMatch(/TASK-2.*succeeded {2}~\d+s .*Dispatch d-4/);
+	const text = Bun.stripANSI(log);
+	expect(text).toMatch(/TASK-1.*succeeded {2}12s .*Dispatch d-3/);
+	expect(text).toMatch(/TASK-2.*succeeded {2}~\d+s .*Dispatch d-4/);
 	expect(JSON.parse(readFileSync(path, "utf8")).durationMs).toBe(12000);
 }, 12000);
 
