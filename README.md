@@ -117,6 +117,8 @@ puk worker start
 
 The worker checks the Orca session and reads the board immediately. With an empty queue you can verify both connections before moving a task to **Planning**. With a queued task it starts a new agent session right away. Run `puk status` in the other terminal to see the stage, agent, elapsed time and Dispatch ID.
 
+The terminal keeps launch and result events above a live line showing occupied slots and the time until the next check. Use `puk worker start --plain` for a line-by-line log with queue changes and Dispatch IDs. Redirecting output to a file or pipe selects this mode automatically. Both modes support `--preview`.
+
 At **Review**, inspect the changes and notes. Move the card to **Done** to accept it, or add feedback to Implementation Notes and return it to **Development**.
 
 ## How the queue works

@@ -1,3 +1,4 @@
+import pc from "picocolors";
 import type { PausedTask } from "../core/queue";
 import type { ActiveRun, FinishedRun, StartingRun } from "../file-system/run";
 import { messages } from "../i18n";
@@ -9,22 +10,56 @@ function elapsed(durationMs: number) {
 		: `${Math.floor(seconds / 60)}${messages.minutes} ${seconds % 60}${messages.seconds}`;
 }
 
-export function formatFinishedRun(
-	{ taskId, stage, outcome, durationMs, durationEstimated, orca }: FinishedRun,
-	next: string | undefined,
-	load: string,
-) {
-	return `${taskId}  ${stage} → ${next ?? messages.offBoard}  ${messages[outcome]}  ${durationEstimated ? "~" : ""}${elapsed(durationMs)}  ${load}  Dispatch ${orca.dispatchId}`;
+type EventContext = { load: string; showDispatch: boolean };
+
+function dispatchLabel(run: StartingRun | ActiveRun, show: boolean) {
+	return show && "orca" in run ? `  Dispatch ${run.orca.dispatchId}` : "";
 }
 
-export function formatRun(run: StartingRun | ActiveRun, warning?: string) {
+function eventDetails(run: ActiveRun, duration: string, context: EventContext) {
+	return pc.gray(
+		`${duration}  ${context.load}${dispatchLabel(run, context.showDispatch)}`,
+	);
+}
+
+export function formatAcceptedRun(
+	run: ActiveRun,
+	title: string,
+	context: EventContext,
+) {
+	const { taskId, stage, agent, startedAt } = run;
+	const event = pc.cyan(
+		`▶ ${taskId}  ${stage}  ${messages.inProgress}  ${title}  ${agent}`,
+	);
+	return `${event}  ${eventDetails(run, elapsed(Date.now() - startedAt), context)}`;
+}
+
+export function formatFinishedRun(
+	run: FinishedRun,
+	next: string | undefined,
+	context: EventContext,
+) {
+	const { taskId, stage, outcome, durationMs, durationEstimated } = run;
+	const move = next && next !== stage ? ` → ${next}` : "";
+	const duration = `${durationEstimated ? "~" : ""}${elapsed(durationMs)}`;
+	const detail = `${taskId}  ${stage}${move}  ${messages[outcome]}`;
+	const event =
+		outcome === "failed" ? pc.red(`✗ ${detail}`) : pc.green(`✓ ${detail}`);
+	return `${event}  ${eventDetails(run, duration, context)}`;
+}
+
+export function formatRun(
+	run: StartingRun | ActiveRun,
+	warning?: string,
+	showDispatch = true,
+) {
 	const { taskId, stage, agent, startedAt } = run;
 	const label = warning
 		? messages.unconfirmed
 		: "orca" in run
 			? messages.inProgress
 			: messages.starting;
-	const dispatch = "orca" in run ? `  Dispatch ${run.orca.dispatchId}` : "";
+	const dispatch = dispatchLabel(run, showDispatch);
 	return `${taskId}  ${stage}  ${label}  ${agent}  ${elapsed(Date.now() - startedAt)}${dispatch}${warning ? `  ${warning}` : ""}`;
 }
 

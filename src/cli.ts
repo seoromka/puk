@@ -31,6 +31,7 @@ program
 	.description(messages.worker)
 	.command("start")
 	.option("--preview", messages.preview)
+	.option("--plain", messages.plain)
 	.description(messages.start)
 	.action(startWorker);
 try {

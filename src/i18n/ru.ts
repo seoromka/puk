@@ -28,6 +28,7 @@ export const ru: typeof en = {
 	retry: "Разрешить одну повторную попытку по полному номеру задачи",
 	worker: "Воркер проекта",
 	preview: "Показать очередь без подключения к Orca и запуска агентов",
+	plain: "Выводить события построчно без перерисовки терминала",
 	start: "Следить за очередью задач Backlog.md",
 
 	checked: (path, count) =>
@@ -55,7 +56,13 @@ export const ru: typeof en = {
 		`Воркер запущен. Лимит проекта: ${limit}. Интервал: ${interval} с.`,
 	paused: "Выдача приостановлена.",
 	resumed: "Настройки исправлены. Выдача возобновлена.",
-	boardConnected: (count) => `Подключено к Backlog.md. В очереди: ${count}.`,
+	previewLabel: "Предпросмотр",
+	activeWorker: "Воркер активен",
+	nextPoll: (seconds: number) => `Следующая проверка через ${seconds} с`,
+	boardConnected: (count?: number) =>
+		count === undefined
+			? "Подключено к Backlog.md."
+			: `Подключено к Backlog.md. В очереди: ${count}.`,
 	empty: "Очередь пуста",
 	dispatchStopped: "Выдача остановлена",
 	restored: "Восстановлен запуск",

@@ -55,25 +55,36 @@ function failureMessage(error: Receipt["error"], stderr: string) {
 	}
 }
 
-function orca(args: string[], spec?: string) {
-	const proc = Bun.spawnSync(
-		[executable, ...args, "--environment", "local", "--json"],
-		{
-			stdin: spec === undefined ? "ignore" : Buffer.from(spec),
-			// A terminal Ctrl+C must not interrupt worker-start before we save its receipt.
-			detached: spec !== undefined,
-		},
+function command(args: string[]) {
+	return [executable, ...args, "--environment", "local", "--json"];
+}
+
+function orca(args: string[]) {
+	const proc = Bun.spawnSync(command(args));
+	return parseReceipt(
+		proc.stdout.toString(),
+		proc.stderr.toString(),
+		proc.success,
+		false,
 	);
+}
+
+function parseReceipt(
+	stdout: string,
+	stderr: string,
+	success: boolean,
+	launch: boolean,
+) {
 	let response: Receipt;
 	try {
-		response = JSON.parse(proc.stdout.toString());
+		response = JSON.parse(stdout);
 	} catch {
-		throw new Error(`${messages.noJSON} ${proc.stderr.toString().trim()}`);
+		throw new Error(`${messages.noJSON} ${stderr.trim()}`);
 	}
 	const { error, result } = response;
-	if (!proc.success || !response.ok || !result) {
-		const message = failureMessage(error, proc.stderr.toString().trim());
-		if (spec === undefined) throw new Error(message);
+	if (!success || !response.ok || !result) {
+		const message = failureMessage(error, stderr.trim());
+		if (!launch) throw new Error(message);
 		// A failed CLI call can still describe a worker Orca already accepted.
 		const data = { ...result, ...error?.data?.recovery, ...error?.data };
 		const rejected =
@@ -114,7 +125,12 @@ export function dispatchIds(data: Record<string, unknown>) {
 		return { runId, taskId, dispatchId };
 }
 
-export function launchAgent({ id: taskId, status, title, stage }: Launch) {
+export async function launchAgent({
+	id: taskId,
+	status,
+	title,
+	stage,
+}: Launch) {
 	const args = [
 		"orchestration",
 		"worker-start",
@@ -130,13 +146,25 @@ export function launchAgent({ id: taskId, status, title, stage }: Launch) {
 	];
 	if (stage.model) args.push("--model", stage.model);
 	if (stage.effort) args.push("--effort", stage.effort);
-	const result = orca(args, stage.prompt.replaceAll("{{task.id}}", taskId));
+	const proc = Bun.spawn(command(args), {
+		stdin: Buffer.from(stage.prompt.replaceAll("{{task.id}}", taskId)),
+		stdout: "pipe",
+		stderr: "pipe",
+		// Ctrl+C must not interrupt worker-start before we save its receipt.
+		detached: true,
+	});
+	const [stdout, stderr, code] = await Promise.all([
+		new Response(proc.stdout).text(),
+		new Response(proc.stderr).text(),
+		proc.exited,
+	]);
+	const result = parseReceipt(stdout, stderr, code === 0, true);
 	const ids = dispatchIds(result);
 	if (!ids) throw new OrcaLaunchError(messages.missingIds(taskId), result);
 	return ids;
 }
 
-export type Dispatch = ReturnType<typeof launchAgent>;
+export type Dispatch = Awaited<ReturnType<typeof launchAgent>>;
 export type Outcome = "succeeded" | "failed";
 
 export function confirmWorker({ dispatchId, runId, taskId }: Dispatch) {

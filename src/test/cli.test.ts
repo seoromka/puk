@@ -45,6 +45,10 @@ test("help uses LC_ALL, LC_MESSAGES and LANG in order, preserving commands and f
 		expect(help.code, help.err).toBe(0);
 		expect(help.out).toContain(`${usage}: puk worker start`);
 		expect(help.out).toContain("--preview");
+		expect(help.out).toContain("--plain");
+		expect(help.out).toContain(
+			usage === "Usage" ? "line by line" : "построчно",
+		);
 		expect(help.out).toContain(preview);
 	}
 	const root = run(temp, ["puk", "--help"], bin, { LC_ALL: "ru" });

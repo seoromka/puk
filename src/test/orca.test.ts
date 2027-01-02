@@ -41,6 +41,7 @@ case "$1 $2" in
  n=\${4#d-}
  echo '{"ok":true,"result":{"dispatch":{"runId":"r-1","taskId":"t-'"$((n-1))"'","id":"'"$4"'","status":"dispatched"},"observation":{"status":"live","exactWorker":true}}}' ;;
 "orchestration inbox")
+ if [ -f polls ]; then echo inbox >> polls; fi
  if [ "$FAILURE" = inbox ]; then error history_unavailable; fi
  shift 2
  limit=50
@@ -268,6 +269,7 @@ test("a failed dispatch reports the task and Orca error without retrying", () =>
 	expect(result.exitCode).toBe(1);
 	expect(result.stderr.toString()).toContain("TASK-1");
 	expect(result.stderr.toString()).toContain("agent_readiness");
+	expect(result.stdout.toString()).not.toMatch(/Starting|Running|▶/);
 	expect(launchCount(cwd)).toBe(1);
 	expect(checked(cwd, puk, "status")).toContain("Worker: stopped");
 });
@@ -308,11 +310,31 @@ exit 1`,
 	const first = start();
 	expect(first.exitCode).toBe(1);
 	expect(first.stderr.toString()).toContain("runtime_timeout");
+	expect(first.stderr.toString()).toContain("Dispatch d-3");
 	const restart = start();
 	expect(launchCount(cwd)).toBe(1);
 	expect(restart.exitCode).toBe(1);
 	expect(restart.stderr.toString()).toMatch(/TASK-1.*d-3.*req-1/);
 }, 10000);
+
+test("a receipt write failure retains the Dispatch and the Orca error", () => {
+	const { cwd, env } = codingProject();
+	checked(cwd, "backlog", "task", "create", "A", "-s", "In Progress");
+	writeFileSync(
+		join(cwd, "before-reply-3"),
+		`mkdir .puk/state/worker/TASK-1.pending.tmp
+echo '{"ok":false,"error":{"code":"runtime_timeout","message":"Launch unconfirmed","data":{"dispatchId":"d-3"}}}'
+exit 1`,
+	);
+	const result = run(cwd, [puk, "worker", "start"], env.PATH, env);
+	expect(result.code).toBe(1);
+	expect(result.err).toContain("Dispatch d-3");
+	expect(result.err).toContain("runtime_timeout");
+	expect(result.err).toContain("Launch unconfirmed");
+	expect(result.err).toContain("write error");
+	expect(result.err).toContain("EISDIR");
+	expect(launchCount(cwd)).toBe(1);
+}, 12000);
 
 test("a request confirmed unsent by Orca allows a fresh launch on restart", async () => {
 	const { cwd, env } = codingProject();
@@ -389,6 +411,24 @@ stages:
 	);
 	return fixture;
 }
+
+test("the log records acceptance and the actual outcome without inventing a move", async () => {
+	const { cwd, env } = codingProject();
+	checked(cwd, "backlog", "task", "create", "Fix search", "-s", "In Progress");
+	const log = await withWorker(cwd, { ...env, NO_COLOR: "1" }, async () => {
+		await waitForStatus(cwd, "Dispatch d-3");
+		inbox(cwd, report("t-2", "d-3", "failed"));
+		await waitForStatus(cwd, "Waiting for retry");
+	});
+	expect(log).not.toMatch(/Starting|→/);
+	expect(log.match(/Dispatch d-3/g)).toHaveLength(2);
+	expect(log).toMatch(
+		/▶ TASK-1 {2}In Progress {2}Running {2}Fix search.*Dispatch d-3/,
+	);
+	expect(log).toMatch(
+		/✗ TASK-1 {2}In Progress {2}failed {2}~\d+s.*Dispatch d-3/,
+	);
+}, 10000);
 
 function parallelProject() {
 	const fixture = project();
@@ -1067,7 +1107,8 @@ test("a pending Orca reply reserves both slots and removes the card from the que
 		expect(full).not.toContain("Starting");
 		expect(full).toMatch(/TASK-2\s+In Progress\s+Running.*Dispatch d-4/);
 	});
-	expect(log).toMatch(/TASK-2\s+In Progress\s+Starting.*2\/2/);
+	expect(log).not.toContain("Starting");
+	expect(log).toMatch(/TASK-2\s+In Progress\s+Running.*2\/2/);
 }, 12000);
 
 test("parallel agents keep their original slots until unique reports arrive out of order", async () => {
@@ -1566,3 +1607,287 @@ stages:
 		expect(launchCount(cwd)).toBe(4);
 	});
 }, 24000);
+
+test("terminal and redirected logs never repeat a running agent after a minute", async () => {
+	function longRun() {
+		const fixture = codingProject();
+		const { cwd } = fixture;
+		checked(cwd, "backlog", "task", "create", "Long run", "-s", "In Progress");
+		checked(cwd, "backlog", "task", "create", "Waiting", "-s", "In Progress");
+		writeFileSync(
+			join(cwd, ".puk/puk.yml"),
+			"backlog_pull_interval: 4\nstages: {In Progress: {agent: codex, prompt: Work}}",
+		);
+		return fixture;
+	}
+	const { cwd, env } = longRun();
+	const terminal = longRun();
+	const plain = longRun();
+	const file = longRun();
+	const path = join(file.cwd, "worker.log");
+	const writer = Bun.spawn([puk, "worker", "start"], {
+		cwd: file.cwd,
+		env: { ...file.env, NO_COLOR: "1" },
+		stdout: Bun.file(path),
+		stderr: "pipe",
+	});
+	const tty = terminalWorker(terminal.cwd, terminal.env);
+	const lines = terminalWorker(plain.cwd, plain.env, { flags: ["--plain"] });
+	try {
+		const log = await withWorker(cwd, { ...env, NO_COLOR: "1" }, async () => {
+			await waitForStatus(cwd, "Dispatch d-3");
+			await tty.waitFor(/Running.*Long run/);
+			await lines.waitFor(/Running.*Long run/);
+			await waitForStatus(file.cwd, "Dispatch d-3");
+			await Bun.sleep(65000);
+			for (const project of [cwd, terminal.cwd, plain.cwd, file.cwd]) {
+				expect(checked(project, puk, "status")).toMatch(
+					/Running.*1m .*Dispatch d-3/,
+				);
+				expect(launchCount(project)).toBe(1);
+			}
+		});
+		for (const journal of [
+			log,
+			lines.output().replaceAll("\r\n", "\n"),
+			readFileSync(path, "utf8"),
+		]) {
+			expect(journal.match(/Running/g)).toHaveLength(1);
+			expect(journal.match(/Dispatch d-3/g)).toHaveLength(1);
+			expect(journal.match(/Queued: TASK-2/g)).toHaveLength(1);
+			expect(journal).not.toMatch(/\r|Next check/);
+			expect(journal).not.toContain("\x1b");
+		}
+		expect(tty.screen().match(/Running/g)).toHaveLength(1);
+		expect(tty.screen()).not.toMatch(/TASK-2|Dispatch|Starting/);
+	} finally {
+		writer.kill();
+		await Promise.all([writer.exited, tty.stop(), lines.stop()]);
+	}
+}, 120000);
+
+// Replay the worker's single-line terminal operations. CR moves the cursor
+// without erasing any of the cells to its right.
+function terminalScreen(output: string, grayOnly = false) {
+	const lines: string[] = [];
+	let cells: string[] = [];
+	let column = 0;
+	let gray = false;
+	for (const [char, parameter, control] of output.matchAll(
+		// biome-ignore lint/suspicious/noControlCharactersInRegex: match the terminal's ESC prefix.
+		/\x1b\[([\d;]*)([Km])|./gsu,
+	)) {
+		if (control === "m") gray = parameter === "90";
+		else if (control === "K") {
+			if (parameter === "2") cells = [];
+			else if (!parameter || parameter === "0") cells.length = column;
+			else if (parameter === "1") cells.fill(" ", 0, column + 1);
+		} else if (char === "\r") column = 0;
+		else if (char === "\n") {
+			lines.push(cells.join("").trimEnd());
+			cells = [];
+		} else {
+			cells[column++] = grayOnly && !gray ? " " : char;
+		}
+	}
+	return [...lines, cells.join("").trimEnd()].join("\n");
+}
+
+function terminalWorker(
+	cwd: string,
+	env: NodeJS.ProcessEnv,
+	{
+		flags = [],
+		cols = 100,
+		color = false,
+	}: { flags?: string[]; cols?: number; color?: boolean } = {},
+) {
+	let output = "";
+	const decoder = new TextDecoder();
+	const worker = Bun.spawn([puk, "worker", "start", ...flags], {
+		cwd,
+		env: {
+			...env,
+			NO_COLOR: color ? undefined : "1",
+			FORCE_COLOR: color ? "1" : undefined,
+		},
+		terminal: {
+			cols,
+			data(_, bytes) {
+				output += decoder.decode(bytes, { stream: true });
+			},
+		},
+	});
+	const screen = () => terminalScreen(output);
+	async function waitFor(pattern: RegExp) {
+		const end = Date.now() + 7000;
+		while (!pattern.test(screen())) {
+			if (Date.now() > end || worker.exitCode !== null)
+				throw new Error(screen());
+			await Bun.sleep(40);
+		}
+		return screen();
+	}
+	async function stop() {
+		worker.kill("SIGINT");
+		await worker.exited;
+		worker.terminal?.close();
+	}
+	return { worker, waitFor, screen, stop, output: () => output };
+}
+
+test("the narrow countdown and run durations are gray in a color terminal", async () => {
+	const { cwd, env } = codingProject();
+	checked(cwd, "backlog", "task", "create", "Test", "-s", "In Progress");
+	const tty = terminalWorker(cwd, env, { cols: 40, color: true });
+	try {
+		await tty.waitFor(/Running.*Test.*\n● 1\/1 · \d+s$/);
+		const gray = () => terminalScreen(tty.output(), true).split("\n");
+		expect(gray().at(-1)?.trim()).toMatch(/^\d+s$/);
+		expect(gray().at(-2)).toMatch(/\d+s/);
+		inbox(cwd, report("t-2", "d-3"));
+		await tty.waitFor(/✓ TASK-1.*succeeded/);
+		expect(gray().some((line) => /~\d+s/.test(line))).toBe(true);
+	} finally {
+		await tty.stop();
+	}
+}, 18000);
+
+test("two Ctrl+C presses during worker-start preserve the receipt across restart", async () => {
+	const { cwd, env } = codingProject();
+	checked(cwd, "backlog", "task", "create", "Slow", "-s", "In Progress");
+	writeFileSync(join(cwd, "before-reply-3"), "sleep 1.5");
+	const tty = terminalWorker(cwd, env);
+	try {
+		await waitForStatus(cwd, "TASK-1  In Progress  Starting");
+		tty.worker.terminal?.write("\x03");
+		await Bun.sleep(200);
+		tty.worker.terminal?.write("\x03");
+		expect(await tty.worker.exited).toBe(0);
+		expect(tty.screen()).not.toContain("Next check");
+	} finally {
+		await tty.stop();
+	}
+	await withWorker(cwd, env, async () => {
+		const status = await waitForStatus(cwd, "Dispatch d-3");
+		expect(status).toContain("TASK-1  In Progress  Running");
+		expect(launchCount(cwd)).toBe(1);
+	});
+}, 15000);
+
+test("the countdown keeps ticking while Orca is starting an agent", async () => {
+	const { cwd, env } = codingProject();
+	writeFileSync(
+		join(cwd, ".puk/puk.yml"),
+		"backlog_pull_interval: 8\nstages: {In Progress: {agent: codex, prompt: Work}}",
+	);
+	checked(cwd, "backlog", "task", "create", "Slow", "-s", "In Progress");
+	writeFileSync(join(cwd, "before-reply-3"), "sleep 3");
+	const tty = terminalWorker(cwd, env);
+	try {
+		const first = await tty.waitFor(/1\/1.*Next check in \d+s$/);
+		const seconds = Number(first.match(/(\d+)s$/)?.[1]);
+		for (const delta of [1, 2]) {
+			const frame = await tty.waitFor(
+				new RegExp(`1/1.*Next check in ${seconds - delta}s$`),
+			);
+			expect(frame).not.toContain("Running");
+		}
+		await tty.waitFor(/Running.*Slow/);
+		expect(launchCount(cwd)).toBe(1);
+	} finally {
+		await tty.stop();
+	}
+}, 15000);
+
+test("terminal keeps events above a single countdown and clears it on stop", async () => {
+	const { cwd, env } = codingProject();
+	writeFileSync(
+		join(cwd, ".puk/puk.yml"),
+		"backlog_pull_interval: 5\nstages: {In Progress: {agent: codex, prompt: Work}}",
+	);
+	checked(cwd, "backlog", "task", "create", "Поиск", "-s", "In Progress");
+	writeFileSync(
+		join(cwd, ".puk/backlog"),
+		`#!/bin/sh
+if [ "$1" = statistics ]; then echo statistics >> polls; fi
+if [ "$1 $2" = "task list" ]; then echo list >> polls; fi
+exec "${Bun.which("backlog")}" "$@"
+`,
+		{ mode: 0o755 },
+	);
+	const tty = terminalWorker(cwd, { ...env, LC_ALL: "ru" });
+	try {
+		const first = await tty.waitFor(
+			/▶ TASK-1.*\n.*1\/1.*Следующая проверка через \d+ с$/,
+		);
+		expect(first).toContain("Подключено к Orca");
+		expect(first).toContain("Подключено к Backlog.md");
+		expect(first).toMatch(/▶ TASK-1 {2}In Progress {2}Выполняется {2}Поиск/);
+		const history = first.split("\n").slice(0, -1);
+		await Bun.sleep(1100);
+		expect(tty.screen()).not.toBe(first);
+		expect(tty.screen().split("\n").slice(0, -1)).toEqual(history);
+		expect(readFileSync(join(cwd, "polls"), "utf8")).toBe("statistics\nlist\n");
+		expect(checked(cwd, puk, "status")).toMatch(
+			/Running.*Dispatch d-3\nQueue is empty\n$/,
+		);
+		checked(cwd, "backlog", "task", "edit", "TASK-1", "-s", "Done");
+		inbox(cwd, report("t-2", "d-3"));
+		const idle = await tty.waitFor(
+			/Очередь пуста.*Следующая проверка через \d+ с$/,
+		);
+		expect(idle).toContain(history.join("\n"));
+		expect(idle).toMatch(/✓ TASK-1 {2}In Progress → Done {2}успешно {2}~\d+ с/);
+		expect(idle.match(/Следующая проверка/g)).toHaveLength(1);
+		expect(readFileSync(join(cwd, "polls"), "utf8")).toBe(
+			"statistics\nlist\ninbox\nstatistics\nlist\n",
+		);
+		expect(idle).not.toMatch(/Dispatch|Запускается|В очереди: TASK/);
+	} finally {
+		await tty.stop();
+	}
+	expect(tty.screen()).toEndWith("\n");
+	expect(tty.screen()).not.toContain("Следующая проверка");
+	expect(launchCount(cwd)).toBe(1);
+}, 20000);
+
+test("--plain keeps terminal output line-oriented with and without preview", async () => {
+	const { cwd, env } = codingProject();
+	checked(cwd, "backlog", "task", "create", "Test", "-s", "In Progress");
+	const preview = terminalWorker(cwd, env, { flags: ["--preview", "--plain"] });
+	try {
+		await preview.waitFor(/Queued: TASK-1 \(In Progress\)/);
+		expect(preview.screen()).toContain("Preview");
+		expect(existsSync(join(cwd, "launches"))).toBe(false);
+	} finally {
+		await preview.stop();
+	}
+	const live = terminalWorker(cwd, env, { flags: ["--plain"] });
+	try {
+		await live.waitFor(/Running.*Test.*Dispatch d-3/);
+	} finally {
+		await live.stop();
+	}
+	for (const tty of [preview, live]) {
+		expect(tty.output().replaceAll("\r\n", "\n")).not.toMatch(/\r|Next check/);
+		expect(tty.output()).not.toContain("\x1b");
+	}
+}, 18000);
+
+test("terminal clears the countdown on fatal errors and retains the known Dispatch", async () => {
+	const { cwd, env } = codingProject();
+	checked(cwd, "backlog", "task", "create", "Test", "-s", "In Progress");
+	const tty = terminalWorker(cwd, { ...env, FAILURE: "inbox" });
+	try {
+		await tty.waitFor(/Running.*Test/);
+		expect(await tty.worker.exited).toBe(1);
+		expect(tty.screen()).toMatch(
+			/TASK-1 \(Dispatch d-3\).*history_unavailable/,
+		);
+		expect(tty.screen()).not.toContain("Next check");
+		expect(tty.screen().match(/Dispatch d-3/g)).toHaveLength(1);
+	} finally {
+		await tty.stop();
+	}
+}, 15000);

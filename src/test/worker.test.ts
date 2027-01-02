@@ -53,6 +53,9 @@ test("worker reports connection, limit and default interval, and stops on Ctrl+C
 	expect(log).toContain("Backlog.md");
 	expect(log).toContain("5 s");
 	expect(log).toContain("\x1b[");
+	for (const code of log.split("\x1b").slice(1))
+		expect(code).toMatch(/^\[[0-9;]+m/);
+	expect(log).not.toMatch(/\r|Next check/);
 	expect(run(cwd, puk, "status")).toContain("Worker: stopped");
 }, 12000);
 
@@ -382,3 +385,30 @@ test("status renders the same preview in the reader's locale without translating
 	expect(log).toContain("Подключено к Backlog.md");
 	expect(log).toContain("В очереди: TASK-1 (In Progress)");
 }, 12000);
+
+test("file redirection logs each preview queue change once, including empty", async () => {
+	const cwd = project();
+	writeFileSync(join(cwd, ".puk/puk.yml"), queueConfig);
+	task(cwd, "create", "Test", "-s", "In Progress");
+	const file = join(cwd, "preview.log");
+	const worker = Bun.spawn([puk, "worker", "start", "--preview"], {
+		cwd,
+		env: { ...testEnv, NO_COLOR: "1" },
+		stdout: Bun.file(file),
+		stderr: "pipe",
+	});
+	try {
+		await waitForStatus(cwd, "TASK-1  In Progress  Queued");
+		await Bun.sleep(1200);
+		task(cwd, "edit", "TASK-1", "-s", "Done");
+		await waitForStatus(cwd, "Queue is empty");
+	} finally {
+		worker.kill();
+		await worker.exited;
+	}
+	const log = readFileSync(file, "utf8");
+	expect(log.match(/Queued: TASK-1 \(In Progress\)/g)).toHaveLength(1);
+	expect(log.match(/Queue is empty/g)).toHaveLength(1);
+	expect(log).not.toContain("\r");
+	expect(log).not.toContain("\x1b");
+}, 15000);

@@ -27,6 +27,7 @@ export const en = {
 	retry: "Allow one retry using the full task ID",
 	worker: "Project worker",
 	preview: "Preview the queue without connecting to Orca or starting agents",
+	plain: "Print events line by line without refreshing the terminal",
 	start: "Watch the Backlog.md task queue",
 
 	checked: (path: string, count: number) =>
@@ -56,8 +57,13 @@ export const en = {
 		`Worker started. Project limit: ${limit}. Interval: ${interval} s.`,
 	paused: "Dispatch paused.",
 	resumed: "Configuration fixed. Dispatch resumed.",
-	boardConnected: (count: number) =>
-		`Connected to Backlog.md. Queued: ${count}.`,
+	previewLabel: "Preview",
+	activeWorker: "Worker active",
+	nextPoll: (seconds: number) => `Next check in ${seconds}s`,
+	boardConnected: (count?: number) =>
+		count === undefined
+			? "Connected to Backlog.md."
+			: `Connected to Backlog.md. Queued: ${count}.`,
 	empty: "Queue is empty",
 	dispatchStopped: "Dispatch stopped",
 	restored: "Restored run",

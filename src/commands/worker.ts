@@ -25,10 +25,12 @@ import {
 } from "../file-system/run";
 import { claimWorker, publishStatus } from "../file-system/worker";
 import {
+	formatAcceptedRun,
 	formatFinishedRun,
 	formatPausedTask,
 	formatRun,
 } from "../formatters/run";
+import { workerOutput } from "../formatters/worker";
 import { messages } from "../i18n";
 import {
 	checkOrca,
@@ -41,25 +43,27 @@ import {
 } from "../orca/cli";
 import { workerNotifications } from "../updates";
 
-function log(message: string) {
-	console.log(pc.dim(new Date().toTimeString().slice(0, 8)), pc.green(message));
-}
-
-function dispatch(starting: StartingRun, launch: Launch) {
+async function dispatch(starting: StartingRun, launch: Launch) {
 	markStarting(starting);
 	try {
-		return { orca: launchAgent(launch) };
+		return { orca: await launchAgent(launch) };
 	} catch (error) {
+		let detail = error instanceof Error ? error.message : String(error);
 		if (error instanceof OrcaLaunchError) {
 			if (error.rejected) clearStarting(starting);
 			else if (Object.keys(error.ids).length) {
-				recordLaunchIds(starting, error.ids);
-				const orca = dispatchIds(error.ids);
-				if (orca) return { orca, warning: error.message };
+				try {
+					recordLaunchIds(starting, error.ids);
+					const orca = dispatchIds(error.ids);
+					if (orca) return { orca, warning: error.message };
+				} catch (writeError) {
+					detail += ` — ${messages.writeError}: ${writeError instanceof Error ? writeError.message : writeError}`;
+				}
 			}
 		}
+		const id = error instanceof OrcaLaunchError && error.ids.dispatchId;
 		throw new Error(
-			`${starting.taskId} (${starting.stage}), ${starting.agent} — ${error instanceof Error ? error.message : error}`,
+			`${starting.taskId} (${starting.stage}), ${starting.agent}${id ? `  Dispatch ${id}` : ""} — ${detail}`,
 			{ cause: error },
 		);
 	}
@@ -101,17 +105,31 @@ function workerConfig(preview: boolean) {
 	return { live, backlog_pull_interval, stages, concurrency, stageLimits };
 }
 
-export function startWorker({ preview = false }: { preview?: boolean }) {
+export function startWorker({
+	preview = false,
+	plain = false,
+}: {
+	preview?: boolean;
+	plain?: boolean;
+}) {
 	if (!existsSync(configPath)) throw new Error(messages.noConfig(configPath));
 	const release = claimWorker();
+	const output = workerOutput(preview, plain);
+	const { log, interactive } = output;
 	try {
 		let config = workerConfig(preview);
+		let pollStarted: number;
+		const nextPoll = () => pollStarted + config.backlog_pull_interval * 1000;
+		const eventContext = (count: number) => ({
+			load: `${count}/${config.concurrency}`,
+			showDispatch: !interactive,
+		});
 		const unsaved = new Map<string, ActiveRun | FinishedRun>();
 		let configError: string | undefined;
 		let dispatchError: string | undefined;
 		function stopDispatch(message: string) {
 			dispatchError = message;
-			console.error(pc.red(`${messages.dispatchStopped}.`), message);
+			output.error(pc.red(`${messages.dispatchStopped}. ${message}`));
 		}
 		function persist(run: ActiveRun | FinishedRun) {
 			try {
@@ -127,9 +145,13 @@ export function startWorker({ preview = false }: { preview?: boolean }) {
 		}
 		if (config.live) {
 			checkOrca();
-			log(messages.connected);
+			log(pc.green(messages.connected));
 		}
-		log(messages.started(config.concurrency, config.backlog_pull_interval));
+		const started = messages.started(
+			config.concurrency,
+			config.backlog_pull_interval,
+		);
+		log(pc.cyan(preview ? `${messages.previewLabel} · ${started}` : started));
 		const notification = workerNotifications(preview);
 		const { active, history } = loadRuns({ preview });
 		const unconfirmed = new Map([...active.keys()].map((id) => [id, ""]));
@@ -140,18 +162,21 @@ export function startWorker({ preview = false }: { preview?: boolean }) {
 				try {
 					confirmWorker(run.orca);
 					unconfirmed.delete(id);
-					log(`${messages.restored}: ${formatRun(run)}`);
+					log(
+						pc.cyan(
+							`${messages.restored}: ${formatRun(run, undefined, !interactive)}`,
+						),
+					);
 				} catch (error) {
 					const message =
 						error instanceof Error ? error.message : String(error);
 					if (message !== previous)
-						console.error(pc.yellow(formatRun(run, message)));
+						output.error(pc.yellow(formatRun(run, message)));
 					unconfirmed.set(id, message);
 				}
 			}
 		}
 		let lastPaused = new Map<string, PausedTask>();
-		let lastProgress = Date.now();
 		let lastQueue = "";
 		function reloadConfig() {
 			try {
@@ -160,11 +185,11 @@ export function startWorker({ preview = false }: { preview?: boolean }) {
 				// Keep the last valid interval and limits for monitoring only.
 				const message = error instanceof Error ? error.message : String(error);
 				if (message !== configError)
-					console.error(pc.red(messages.paused), message);
+					output.error(pc.red(`${messages.paused} ${message}`));
 				configError = message;
 				return;
 			}
-			if (configError && !dispatchError) log(messages.resumed);
+			if (configError && !dispatchError) log(pc.green(messages.resumed));
 			configError = undefined;
 		}
 		function readQueue() {
@@ -189,7 +214,7 @@ export function startWorker({ preview = false }: { preview?: boolean }) {
 				paused.set(taskId, task);
 				const last = lastPaused.get(taskId);
 				if (last?.stage !== stage || last.reason !== reason)
-					log(formatPausedTask(task));
+					log(pc.yellow(formatPausedTask(task)));
 			}
 			lastPaused = paused;
 			const queue = buildQueue(statuses, board, config.stages).filter(
@@ -203,6 +228,17 @@ export function startWorker({ preview = false }: { preview?: boolean }) {
 		) {
 			const runs: (StartingRun | ActiveRun)[] = [...active.values()];
 			if (starting) runs.push(starting);
+			output.update({
+				occupied: runs.length,
+				limit: config.concurrency,
+				idle:
+					!runs.length &&
+					!queue.length &&
+					!paused.size &&
+					!dispatchError &&
+					!configError,
+				nextPoll: nextPoll(),
+			});
 			try {
 				publishStatus({
 					dispatchError: dispatchError ?? configError,
@@ -223,7 +259,7 @@ export function startWorker({ preview = false }: { preview?: boolean }) {
 		}
 		async function poll(initial: boolean) {
 			const hint = notification();
-			if (hint) log(hint);
+			if (hint) log(pc.yellow(hint));
 			for (const run of unsaved.values()) persist(run);
 			let view: ReturnType<typeof readQueue> | undefined;
 			for (const reports of readOutcomes(active.values())) {
@@ -243,7 +279,7 @@ export function startWorker({ preview = false }: { preview?: boolean }) {
 						formatFinishedRun(
 							done,
 							view.board.statusByTaskId.get(done.taskId),
-							`${count}/${config.concurrency}`,
+							eventContext(count),
 						),
 					);
 				if (!initial) publish(view);
@@ -254,15 +290,15 @@ export function startWorker({ preview = false }: { preview?: boolean }) {
 			}
 			const alreadyPublished = view !== undefined && !initial;
 			if (!view) view = readQueue();
-			if (initial) log(messages.boardConnected(view.queue.length));
+			if (initial)
+				log(
+					pc.green(
+						messages.boardConnected(
+							interactive ? undefined : view.queue.length,
+						),
+					),
+				);
 			if (!alreadyPublished) publish(view);
-			if (Date.now() - lastProgress >= 60000) {
-				for (const run of active.values())
-					log(
-						`${formatRun(run, unconfirmed.get(run.taskId))}  ${active.size}/${config.concurrency}`,
-					);
-				lastProgress = Date.now();
-			}
 			while (
 				config.live &&
 				!configError &&
@@ -288,31 +324,40 @@ export function startWorker({ preview = false }: { preview?: boolean }) {
 					view.queue = beforeLaunch;
 					break;
 				}
-				log(`${formatRun(starting)}  ${active.size + 1}/${config.concurrency}`);
-				let receipt: ReturnType<typeof dispatch>;
+
+				let receipt: Awaited<ReturnType<typeof dispatch>>;
+				launching = true;
 				try {
-					receipt = dispatch(starting, next);
+					receipt = await dispatch(starting, next);
 				} catch (error) {
 					if (!active.size) throw error;
 					stopDispatch(error instanceof Error ? error.message : String(error));
 					view.queue = beforeLaunch;
 					publish(view);
 					break;
+				} finally {
+					launching = false;
 				}
 				const run = reserveRun(starting, receipt.orca, history.get(next.id));
 				if (receipt.warning) unconfirmed.set(next.id, receipt.warning);
 				history.delete(next.id);
 				active.set(next.id, run);
 				persist(run);
-				log(
-					`${formatRun(run, receipt.warning)}  ${active.size}/${config.concurrency}`,
-				);
+				if (receipt.warning)
+					output.error(pc.yellow(formatRun(run, receipt.warning)));
+				else log(formatAcceptedRun(run, next.title, eventContext(active.size)));
 				publish(view);
-				if (dispatchError || active.size === config.concurrency) break;
+				if (
+					stopRequested ||
+					dispatchError ||
+					active.size === config.concurrency
+				)
+					break;
 				// The board may have changed while Orca was starting the agent.
 				view = readQueue();
 				publish(view);
 			}
+			if (interactive) return;
 			const queued = view.queue
 				.map(({ id, status }) => `${id} (${status})`)
 				.join(", ");
@@ -321,31 +366,31 @@ export function startWorker({ preview = false }: { preview?: boolean }) {
 				lastQueue = queued;
 			}
 		}
+		let launching = false;
+		let stopRequested = false;
 		let stopped = false;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		async function tick(initial = false) {
 			try {
-				const start = performance.now();
+				pollStarted = performance.now();
 				await poll(initial);
+				if (stopRequested) return stop();
 				if (stopped) return;
 				if (dispatchError && !active.size && !unsaved.size) {
 					stop();
 					process.exitCode = 1;
 					return;
 				}
-				const elapsed = performance.now() - start;
-				timer = setTimeout(
-					tick,
-					Math.max(0, config.backlog_pull_interval * 1000 - elapsed),
-				);
+				timer = setTimeout(tick, Math.max(0, nextPoll() - performance.now()));
 			} catch (error) {
 				// Ctrl+C can reach the synchronous CLI child before Bun delivers SIGINT here.
 				setImmediate(() => {
 					if (stopped) return;
 					stop();
-					console.error(
-						pc.red(`${messages.stopped}.`),
-						error instanceof Error ? error.message : error,
+					output.error(
+						pc.red(
+							`${messages.stopped}. ${error instanceof Error ? error.message : error}`,
+						),
 					);
 					process.exitCode = 1;
 				});
@@ -353,14 +398,23 @@ export function startWorker({ preview = false }: { preview?: boolean }) {
 		}
 		function stop() {
 			if (stopped) return;
+			// Keep the lock and status until the in-flight receipt has been handled.
+			if (launching) {
+				stopRequested = true;
+				return;
+			}
 			stopped = true;
 			clearTimeout(timer);
+			output.close();
 			release();
+			process.off("SIGINT", stop);
+			process.off("SIGTERM", stop);
 		}
-		process.once("SIGINT", stop);
-		process.once("SIGTERM", stop);
+		process.on("SIGINT", stop);
+		process.on("SIGTERM", stop);
 		void tick(true);
 	} catch (error) {
+		output.close();
 		release();
 		throw error;
 	}
