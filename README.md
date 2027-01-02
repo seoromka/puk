@@ -105,7 +105,7 @@ backlog task create "Add a one-line project description to README.md" -s Plannin
 puk worker start --preview
 ```
 
-In a second terminal at the same project root, run `puk status`. Expect one row like `TASK-1  Planning  Queued` and zero occupied slots. No agent starts in preview. If other tasks appear, move them to manual stages before going live. Stop preview with **Ctrl+C**.
+In the terminal, **Preview** shows the queue, project and stage limits, and time until the next check. It never connects to Orca or starts agents. Run `puk status` in a second terminal at the same project root to see the full list. Expect one row like `TASK-1  Planning  Queued` and zero occupied slots. If other tasks appear, move them to manual stages before going live. Stop preview with **Ctrl+C**.
 
 ### 4. Start the worker in Orca
 
@@ -117,7 +117,11 @@ puk worker start
 
 The worker checks the Orca session and reads the board immediately. With an empty queue you can verify both connections before moving a task to **Planning**. With a queued task it starts a new agent session right away. Run `puk status` in the other terminal to see the stage, agent, elapsed time and Dispatch ID.
 
-The terminal keeps launch and result events above a live list of active agents. Each entry shows the launch stage, task, agent, model and effort when known, and elapsed time. The list shows occupied slots and the time until the next check. If some entries are hidden, use `puk status` for the full list. Use `puk worker start --plain` for a line-by-line log with queue changes and Dispatch IDs. Redirecting output to a file or pipe selects this mode automatically. Both modes support `--preview`.
+The terminal keeps launch and result events above a live list of active agents. Each entry shows the launch stage, task, agent, model and effort when known, and elapsed time. The list shows occupied slots and the time until the next check.
+
+**Needs attention** lists tasks waiting for a retry or at their run limit. If a launch fails while another agent is running, the reason appears here while the task remains queued for that stage. **Queued** shows up to five tasks in queue order. A full stage shows its occupied slots and limit. A count like `+3` means three more entries are hidden. Use `puk status` for the full list.
+
+Use `puk worker start --plain` for a line-by-line log with queue changes and Dispatch IDs. Redirecting output to a file or pipe selects this mode automatically. Both modes support `--preview`.
 
 At **Review**, inspect the changes and notes. Move the card to **Done** to accept it, or add feedback to Implementation Notes and return it to **Development**.
 

@@ -82,6 +82,10 @@ export function formatStopSummary(
 	return `${messages.stopped}. ${continuing}${warning}`;
 }
 
+export function pausedReason(reason: PausedTask["reason"]) {
+	return reason === "Max runs reached" ? messages.maxRuns : messages.waiting;
+}
+
 export function formatPausedTask({ taskId, stage, reason }: PausedTask) {
-	return `${taskId}  ${stage}  ${reason === "Max runs reached" ? messages.maxRuns : messages.waiting}`;
+	return `${taskId}  ${stage}  ${pausedReason(reason)}`;
 }

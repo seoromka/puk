@@ -59,6 +59,8 @@ export const en = {
 	resumed: "Configuration fixed. Dispatch resumed.",
 	previewLabel: "Preview",
 	activeAgents: "Active agents",
+	attention: "Needs attention",
+	stageLimit: "Stage limit",
 	hiddenAgents: "Hidden agents",
 	continuing: "Agents still working",
 	activeWorker: "Worker active",

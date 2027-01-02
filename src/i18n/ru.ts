@@ -58,6 +58,8 @@ export const ru: typeof en = {
 	resumed: "Настройки исправлены. Выдача возобновлена.",
 	previewLabel: "Предпросмотр",
 	activeAgents: "Активные агенты",
+	attention: "Требуют внимания",
+	stageLimit: "Лимит этапа",
 	hiddenAgents: "Скрыто агентов",
 	continuing: "Продолжают работу",
 	activeWorker: "Воркер активен",

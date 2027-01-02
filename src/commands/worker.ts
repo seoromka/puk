@@ -30,6 +30,7 @@ import {
 	formatPausedTask,
 	formatRun,
 	formatStopSummary,
+	pausedReason,
 } from "../formatters/run";
 import { workerOutput } from "../formatters/worker";
 import { messages } from "../i18n";
@@ -128,6 +129,9 @@ export function startWorker({
 		const unsaved = new Map<string, ActiveRun | FinishedRun>();
 		let configError: string | undefined;
 		let dispatchError: string | undefined;
+		let failedLaunch:
+			| { taskId: string; stage: string; reason: string }
+			| undefined;
 		function stopDispatch(message: string) {
 			dispatchError = message;
 			output.error(pc.red(`${messages.dispatchStopped}. ${message}`));
@@ -182,23 +186,25 @@ export function startWorker({
 		function reloadConfig() {
 			try {
 				config = workerConfig(preview);
+				return true;
 			} catch (error) {
 				// Keep the last valid interval and limits for monitoring only.
 				const message = error instanceof Error ? error.message : String(error);
 				if (message !== configError)
 					output.error(pc.red(`${messages.paused} ${message}`));
 				configError = message;
-				return;
+				return false;
 			}
-			if (configError && !dispatchError) log(pc.green(messages.resumed));
-			configError = undefined;
 		}
 		function readQueue() {
 			// Only a board read after recovery may supply the next dispatch.
-			if (configError) reloadConfig();
+			const ready = !configError || reloadConfig();
 			const statuses = readStatuses();
 			const board = readTasks();
-			if (!configError) reloadConfig();
+			if (ready && reloadConfig() && configError) {
+				configError = undefined;
+				if (!dispatchError) log(pc.green(messages.resumed));
+			}
 			const paused = new Map<string, PausedTask>();
 			for (const [taskId, run] of history) {
 				const stage = board.statusByTaskId.get(taskId);
@@ -221,26 +227,51 @@ export function startWorker({
 			const queue = buildQueue(statuses, board, config.stages).filter(
 				(task) => !active.has(task.id) && !paused.has(task.id),
 			);
-			return { board, paused, queue };
+			const attention = board.tasks.flatMap(({ id, title }) => {
+				const task = paused.get(id);
+				return task
+					? [
+							{
+								...task,
+								reason: pausedReason(task.reason),
+								title: title || history.get(id)?.title,
+							},
+						]
+					: [];
+			});
+			return { board, paused, queue, attention };
+		}
+		function updateScreen(
+			{ queue, attention }: ReturnType<typeof readQueue>,
+			runs: (StartingRun | ActiveRun)[] = [...active.values()],
+		) {
+			if (failedLaunch) {
+				const { taskId, stage } = failedLaunch;
+				const task = queue.find(
+					(item) => item.id === taskId && item.status === stage,
+				);
+				if (task)
+					attention = [{ ...failedLaunch, title: task.title }, ...attention];
+			}
+			output.update({
+				runs,
+				queue,
+				attention,
+				stageLimits: config.stageLimits,
+				unconfirmed: new Set(unconfirmed.keys()),
+				limit: config.concurrency,
+				configError,
+				dispatchError,
+				nextPoll: nextPoll(),
+			});
 		}
 		function publish(
-			{ paused, queue }: ReturnType<typeof readQueue>,
+			view: ReturnType<typeof readQueue>,
 			starting?: StartingRun,
 		) {
 			const runs: (StartingRun | ActiveRun)[] = [...active.values()];
 			if (starting) runs.push(starting);
-			output.update({
-				runs,
-				unconfirmed: new Set(unconfirmed.keys()),
-				limit: config.concurrency,
-				idle:
-					!runs.length &&
-					!queue.length &&
-					!paused.size &&
-					!dispatchError &&
-					!configError,
-				nextPoll: nextPoll(),
-			});
+			else updateScreen(view, runs);
 			try {
 				publishStatus({
 					dispatchError: dispatchError ?? configError,
@@ -248,8 +279,8 @@ export function startWorker({
 					concurrency: config.concurrency,
 					stageLimits: config.stageLimits,
 					active: runs,
-					waiting: [...paused.values()],
-					queue,
+					waiting: [...view.paused.values()],
+					queue: view.queue,
 				});
 			} catch (error) {
 				if (!active.size && !unsaved.size) throw error;
@@ -257,7 +288,10 @@ export function startWorker({
 					stopDispatch(
 						`${messages.snapshotError}: ${error instanceof Error ? error.message : error}`,
 					);
+				if (!starting) updateScreen(view, runs);
+				return;
 			}
+			if (starting) updateScreen(view, runs);
 		}
 		function collectReports(initial: boolean) {
 			let view: ReturnType<typeof readQueue> | undefined;
@@ -335,6 +369,7 @@ export function startWorker({
 				publish(view, starting);
 				if (dispatchError) {
 					view.queue = beforeLaunch;
+					updateScreen(view);
 					break;
 				}
 
@@ -344,6 +379,12 @@ export function startWorker({
 					receipt = await dispatch(starting, next);
 				} catch (error) {
 					if (!active.size) throw error;
+					const cause = error instanceof Error ? (error.cause ?? error) : error;
+					failedLaunch = {
+						taskId: next.id,
+						stage: next.status,
+						reason: cause instanceof Error ? cause.message : String(cause),
+					};
 					stopDispatch(error instanceof Error ? error.message : String(error));
 					view.queue = beforeLaunch;
 					publish(view);
