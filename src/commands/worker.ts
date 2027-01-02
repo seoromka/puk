@@ -29,6 +29,7 @@ import {
 	formatFinishedRun,
 	formatPausedTask,
 	formatRun,
+	formatStopSummary,
 } from "../formatters/run";
 import { workerOutput } from "../formatters/worker";
 import { messages } from "../i18n";
@@ -229,7 +230,8 @@ export function startWorker({
 			const runs: (StartingRun | ActiveRun)[] = [...active.values()];
 			if (starting) runs.push(starting);
 			output.update({
-				occupied: runs.length,
+				runs,
+				unconfirmed: new Set(unconfirmed.keys()),
 				limit: config.concurrency,
 				idle:
 					!runs.length &&
@@ -257,10 +259,7 @@ export function startWorker({
 					);
 			}
 		}
-		async function poll(initial: boolean) {
-			const hint = notification();
-			if (hint) log(pc.yellow(hint));
-			for (const run of unsaved.values()) persist(run);
+		function collectReports(initial: boolean) {
 			let view: ReturnType<typeof readQueue> | undefined;
 			for (const reports of readOutcomes(active.values())) {
 				view = undefined;
@@ -274,16 +273,27 @@ export function startWorker({
 					return { done, count: active.size };
 				});
 				view = readQueue();
-				for (const { done, count } of finished)
-					log(
-						formatFinishedRun(
-							done,
-							view.board.statusByTaskId.get(done.taskId),
-							eventContext(count),
-						),
-					);
-				if (!initial) publish(view);
+				try {
+					if (!initial) publish(view);
+				} finally {
+					// Refresh the live block first, but keep results even if the status write fails.
+					for (const { done, count } of finished)
+						log(
+							formatFinishedRun(
+								done,
+								view.board.statusByTaskId.get(done.taskId),
+								eventContext(count),
+							),
+						);
+				}
 			}
+			return view;
+		}
+		async function poll(initial: boolean) {
+			const hint = notification();
+			if (hint) log(pc.yellow(hint));
+			for (const run of unsaved.values()) persist(run);
+			let view = collectReports(initial);
 			if (unconfirmed.size) {
 				reconcileWorkers();
 				view = undefined;
@@ -315,6 +325,9 @@ export function startWorker({
 					taskId: next.id,
 					stage: next.status,
 					agent: next.stage.agent,
+					title: next.title,
+					model: next.stage.model,
+					effort: next.stage.effort,
 					startedAt: Date.now(),
 				};
 				const beforeLaunch = view.queue;
@@ -396,22 +409,35 @@ export function startWorker({
 				});
 			}
 		}
+		function requestStop() {
+			stopRequested = true;
+			// Keep the lock and status until the in-flight receipt has been handled.
+			if (!launching) stop();
+		}
 		function stop() {
 			if (stopped) return;
-			// Keep the lock and status until the in-flight receipt has been handled.
-			if (launching) {
-				stopRequested = true;
-				return;
-			}
 			stopped = true;
 			clearTimeout(timer);
+			if (stopRequested && !preview && active.size) {
+				// Reports can arrive while we wait for the last launch receipt.
+				try {
+					collectReports(false);
+				} catch (error) {
+					output.error(
+						pc.red(error instanceof Error ? error.message : String(error)),
+					);
+					process.exitCode = 1;
+				}
+			}
 			output.close();
 			release();
-			process.off("SIGINT", stop);
-			process.off("SIGTERM", stop);
+			process.off("SIGINT", requestStop);
+			process.off("SIGTERM", requestStop);
+			if (stopRequested && !preview)
+				log(formatStopSummary(active.values(), unconfirmed));
 		}
-		process.on("SIGINT", stop);
-		process.on("SIGTERM", stop);
+		process.on("SIGINT", requestStop);
+		process.on("SIGTERM", requestStop);
 		void tick(true);
 	} catch (error) {
 		output.close();

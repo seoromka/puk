@@ -60,12 +60,17 @@ export function testProjects() {
 	return { temp, board };
 }
 
-export async function waitForStatus(cwd: string, expected: string) {
+export async function waitForStatus(cwd: string, expected: string | RegExp) {
 	const end = Date.now() + 4000;
 	let output = "";
 	do {
 		output = checked(cwd, puk, "status");
-		if (output.includes(expected)) return output;
+		if (
+			typeof expected === "string"
+				? output.includes(expected)
+				: expected.test(output)
+		)
+			return output;
 		await Bun.sleep(70);
 	} while (Date.now() < end);
 	throw new Error(`Waiting for ${expected}, last status: ${output}`);

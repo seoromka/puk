@@ -3,7 +3,7 @@ import type { PausedTask } from "../core/queue";
 import type { ActiveRun, FinishedRun, StartingRun } from "../file-system/run";
 import { messages } from "../i18n";
 
-function elapsed(durationMs: number) {
+export function elapsed(durationMs: number) {
 	const seconds = Math.max(0, Math.floor(durationMs / 1000));
 	return seconds < 60
 		? `${seconds}${messages.seconds}`
@@ -61,6 +61,25 @@ export function formatRun(
 			: messages.starting;
 	const dispatch = dispatchLabel(run, showDispatch);
 	return `${taskId}  ${stage}  ${label}  ${agent}  ${elapsed(Date.now() - startedAt)}${dispatch}${warning ? `  ${warning}` : ""}`;
+}
+
+export function formatStopSummary(
+	runs: Iterable<ActiveRun>,
+	unconfirmed: ReadonlyMap<string, string>,
+) {
+	const confirmed: string[] = [];
+	const unknown: string[] = [];
+	for (const { taskId, stage } of runs) {
+		const group = unconfirmed.has(taskId) ? unknown : confirmed;
+		group.push(`${taskId} (${stage})`);
+	}
+	const continuing = `${messages.continuing}: ${confirmed.length}${confirmed.length ? ` — ${confirmed.join(", ")}` : ""}`;
+	const warning = unknown.length
+		? pc.yellow(
+				` · ${messages.unconfirmed}: ${unknown.length} — ${unknown.join(", ")}`,
+			)
+		: "";
+	return `${messages.stopped}. ${continuing}${warning}`;
 }
 
 export function formatPausedTask({ taskId, stage, reason }: PausedTask) {

@@ -57,6 +57,9 @@ export const ru: typeof en = {
 	paused: "Выдача приостановлена.",
 	resumed: "Настройки исправлены. Выдача возобновлена.",
 	previewLabel: "Предпросмотр",
+	activeAgents: "Активные агенты",
+	hiddenAgents: "Скрыто агентов",
+	continuing: "Продолжают работу",
 	activeWorker: "Воркер активен",
 	nextPoll: (seconds: number) => `Следующая проверка через ${seconds} с`,
 	boardConnected: (count?: number) =>

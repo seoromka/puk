@@ -58,6 +58,9 @@ export const en = {
 	paused: "Dispatch paused.",
 	resumed: "Configuration fixed. Dispatch resumed.",
 	previewLabel: "Preview",
+	activeAgents: "Active agents",
+	hiddenAgents: "Hidden agents",
+	continuing: "Agents still working",
 	activeWorker: "Worker active",
 	nextPoll: (seconds: number) => `Next check in ${seconds}s`,
 	boardConnected: (count?: number) =>

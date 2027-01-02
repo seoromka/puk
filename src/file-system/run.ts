@@ -15,6 +15,9 @@ export type StartingRun = {
 	taskId: string;
 	stage: string;
 	agent: string;
+	title?: string;
+	model?: string;
+	effort?: string;
 	startedAt: number;
 };
 
@@ -209,7 +212,7 @@ function recoverPending(taskId: string, path: string) {
 	}
 	// Before the rename the JSON can only describe a previous, finished attempt.
 	const orca = dispatchIds(marker.orca ?? {});
-	const { attemptId, stage, agent, startedAt } = marker;
+	const { attemptId, stage, agent, startedAt, title, model, effort } = marker;
 	if (
 		orca &&
 		marker.taskId === taskId &&
@@ -225,7 +228,11 @@ function recoverPending(taskId: string, path: string) {
 				run.orca.dispatchId !== orca.dispatchId))
 	) {
 		saveRun(
-			reserveRun({ taskId, attemptId, stage, agent, startedAt }, orca, run),
+			reserveRun(
+				{ taskId, attemptId, stage, agent, startedAt, title, model, effort },
+				orca,
+				run,
+			),
 		);
 		return;
 	}

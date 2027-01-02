@@ -117,7 +117,7 @@ puk worker start
 
 The worker checks the Orca session and reads the board immediately. With an empty queue you can verify both connections before moving a task to **Planning**. With a queued task it starts a new agent session right away. Run `puk status` in the other terminal to see the stage, agent, elapsed time and Dispatch ID.
 
-The terminal keeps launch and result events above a live line showing occupied slots and the time until the next check. Use `puk worker start --plain` for a line-by-line log with queue changes and Dispatch IDs. Redirecting output to a file or pipe selects this mode automatically. Both modes support `--preview`.
+The terminal keeps launch and result events above a live list of active agents. Each entry shows the launch stage, task, agent, model and effort when known, and elapsed time. The list shows occupied slots and the time until the next check. If some entries are hidden, use `puk status` for the full list. Use `puk worker start --plain` for a line-by-line log with queue changes and Dispatch IDs. Redirecting output to a file or pipe selects this mode automatically. Both modes support `--preview`.
 
 At **Review**, inspect the changes and notes. Move the card to **Done** to accept it, or add feedback to Implementation Notes and return it to **Development**.
 
@@ -131,7 +131,7 @@ At **Review**, inspect the changes and notes. Move the card to **Done** to accep
 
 ## Stop and recover
 
-Press **Ctrl+C** to stop dispatch. The worker waits for any outstanding launch receipt. Agents keep working. Restart in the same project with `puk worker start`. Before dispatching, puk checks saved reports and reconciles active agents. A run marked **Unconfirmed** still occupies its slots while the worker checks Orca again.
+Press **Ctrl+C** to stop dispatch. The worker waits for any outstanding launch receipt, then lists the tasks and stages of agents that keep working. It lists unconfirmed launches separately. Restart in the same project with `puk worker start`. Before dispatching, puk checks saved reports and reconciles active agents. Restored runs keep their original start time and launch settings. Older records omit missing details. A run marked **Unconfirmed** still occupies its slots while the worker checks Orca again.
 
 If the worker stops on a `.puk/state/worker/<task-id>.pending` file, check the launch in Orca first. Remove the marker only if the agent never started. For an accepted launch, restore the task’s run record in `.puk/state/<task-id>.json` with the matching attempt ID, start time, Run, Task, Dispatch and stage counts including that attempt. Conflicting IDs, damaged state or unavailable report history must be resolved before restarting. Keep a backup of the state before any repair.
 
